@@ -22,8 +22,15 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          python -m pip install -r requirements.txt
 
-      - name: Run floorsheer scrapping
+      - name: Verify installed packages
+        run: |
+          python --version
+          python -m pip --version
+          python -m pip show selenium
+          python -c "import selenium; print('Selenium version:', selenium.__version__)"
+
+      - name: Run floorsheet scraping
         run: |
           python src/scraper/floorsheet_scrapping.py
