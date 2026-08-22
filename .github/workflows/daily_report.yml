@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  test:
+  scraping:
     runs-on: ubuntu-latest
 
     steps:
@@ -16,11 +16,42 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Check Python
-        run: |
-          python --version
+      - name: Setup Chrome
+        uses: browser-actions/setup-chrome@v1
 
-      - name: Check project files
+      - name: Install dependencies
         run: |
-          ls -la
-          ls -la src
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run NEPSE scraper
+        run: |
+          jupyter nbconvert \
+            --to notebook \
+            --execute \
+            --inplace \
+            src/scraper/nepse_scrapper.ipynb
+
+      - name: Run NEPSE scraper
+        run: |
+          jupyter nbconvert \
+            --to notebook \
+            --execute \
+            --inplace \
+            src/scraper/script_scrapping_ml_light.ipynb
+
+      - name: Run floorsheet scraper
+        run: |
+          jupyter nbconvert \
+            --to notebook \
+            --execute \
+            --inplace \
+            src/scraper/floorsheet_scraper.ipynb
+
+      - name: Run NEPSE scraper
+        run: |
+          jupyter nbconvert \
+            --to notebook \
+            --execute \
+            --inplace \
+            src/scraper/sector_summary_scrapping.ipynb
