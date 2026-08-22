@@ -37,11 +37,19 @@ jobs:
           python -m pip install -r requirements.txt
 
           # Explicitly install Selenium
-          # This guarantees Selenium is available
           python -m pip install selenium
 
       # ==========================================
-      # 5. Verify Python and dependencies
+      # 5. Create .env from GitHub Secret
+      # ==========================================
+      - name: Create environment file
+        env:
+          SNOWFLAKE_ENV: ${{ secrets.SNOWFLAKE_ENV }}
+        run: |
+          printf '%s\n' "$SNOWFLAKE_ENV" > .env
+
+      # ==========================================
+      # 6. Verify Python and dependencies
       # ==========================================
       - name: Verify environment
         run: |
@@ -56,7 +64,7 @@ jobs:
           google-chrome --version || google-chrome-stable --version
 
       # ==========================================
-      # 6. Run floorsheet scraper
+      # 7. Run floorsheet scraper
       # ==========================================
       - name: Run floorsheet scraping
         run: |
