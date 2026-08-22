@@ -809,7 +809,13 @@ print("\nSnowflake connection established successfully!")
 # 11. INSERT ALL ROWS INTO SNOWFLAKE
 # ============================================================
 
+# ============================================================
+# 10. CREATE SNOWFLAKE CONNECTION & UPLOAD
+# ============================================================
+
 try:
+    conn = get_snowflake_connection()
+    print("\nSnowflake connection established successfully!")
 
     success, nchunks, nrows, output = write_pandas(
         conn=conn,
@@ -823,6 +829,9 @@ try:
         quote_identifiers=False
     )
 
+except Exception as e:
+    print(f"\n[ERROR] Snowflake Operation Failed: {e}")
+    # Optional: sys.exit(1) if you want the pipeline to mark as failed
 
     # ========================================================
     # 12. RESULT
