@@ -69,3 +69,22 @@ jobs:
       - name: Run floorsheet scraping
         run: |
           python src/scraper/floorsheet_scrapping.py
+
+      - name: Run NEPSE scraper
+        run: |
+          python src/scraper/nepse_scrapper.py
+      # ==========================================
+# 3. Sector summary
+# ==========================================
+
+      - name: Run sector summary scraper
+        run: |
+        python src/scraper/sector_summary_scrapping.py
+
+# ==========================================
+# 4. Stock data
+# ==========================================
+
+      - name: Run stock scraper
+        run: |
+        python src/scraper/stock_scrapping_ml.py
