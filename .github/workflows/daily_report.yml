@@ -8,6 +8,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+
       # ==========================================
       # 1. Checkout repository
       # ==========================================
@@ -21,6 +22,7 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: "pip"
 
       # ==========================================
       # 3. Setup Chrome
@@ -29,18 +31,25 @@ jobs:
         uses: browser-actions/setup-chrome@v1
 
       # ==========================================
-      # 4. Install Python dependencies
+      # 4. Verify Chrome
+      # ==========================================
+      - name: Verify Chrome
+        run: |
+          google-chrome --version || google-chrome-stable --version
+
+      # ==========================================
+      # 5. Install Python dependencies
       # ==========================================
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
 
-          # Explicitly install Selenium
+          # Make sure Selenium is installed
           python -m pip install selenium
 
       # ==========================================
-      # 5. Create .env from GitHub Secret
+      # 6. Create .env from GitHub Secret
       # ==========================================
       - name: Create environment file
         env:
@@ -49,42 +58,92 @@ jobs:
           printf '%s\n' "$SNOWFLAKE_ENV" > .env
 
       # ==========================================
-      # 6. Verify Python and dependencies
+      # 7. Verify Python environment
       # ==========================================
       - name: Verify environment
         run: |
+          echo "=========================================="
+          echo "Python version"
+          echo "=========================================="
           python --version
+
+          echo "=========================================="
+          echo "Pip version"
+          echo "=========================================="
           python -m pip --version
 
-          echo "Checking Selenium..."
+          echo "=========================================="
+          echo "Selenium"
+          echo "=========================================="
           python -m pip show selenium
+
           python -c "import selenium; print('Selenium version:', selenium.__version__)"
 
-          echo "Checking Chrome..."
-          google-chrome --version || google-chrome-stable --version
+          echo "=========================================="
+          echo "Testing imports"
+          echo "=========================================="
+
+          python - <<'PY'
+          import pandas
+          import numpy
+          import requests
+          import bs4
+          import selenium
+          import dotenv
+          import snowflake.connector
+
+          print("All required imports successful!")
+          PY
 
       # ==========================================
-      # 7. Run floorsheet scraper
+      # 8. Run Floorsheet scraper
       # ==========================================
-      - name: Run floorsheet scraping
+      - name: Run floorsheet scraper
         run: |
+          echo "=========================================="
+          echo "Running Floorsheet Scraper"
+          echo "=========================================="
+
           python src/scraper/floorsheet_scrapping.py
 
+      # ==========================================
+      # 9. Run NEPSE scraper
+      # ==========================================
       - name: Run NEPSE scraper
         run: |
-          python src/scraper/nepse_scrapper.py
-      # ==========================================
-# 3. Sector summary
-# ==========================================
+          echo "=========================================="
+          echo "Running NEPSE Scraper"
+          echo "=========================================="
 
+          python src/scraper/nepse_scrapper.py
+
+      # ==========================================
+      # 10. Run Sector Summary scraper
+      # ==========================================
       - name: Run sector summary scraper
         run: |
-        python src/scraper/sector_summary_scrapping.py
+          echo "=========================================="
+          echo "Running Sector Summary Scraper"
+          echo "=========================================="
 
-# ==========================================
-# 4. Stock data
-# ==========================================
+          python src/scraper/sector_summary_scrapping.py
 
+      # ==========================================
+      # 11. Run Stock scraper
+      # ==========================================
       - name: Run stock scraper
         run: |
-        python src/scraper/stock_scrapping_ml.py
+          echo "=========================================="
+          echo "Running Stock Scraper"
+          echo "=========================================="
+
+          python src/scraper/stock_scrapping_ml.py
+
+      # ==========================================
+      # 12. Completed
+      # ==========================================
+      - name: Scraping completed
+        run: |
+          echo "=========================================="
+          echo "ALL NEPSE SCRAPERS COMPLETED SUCCESSFULLY"
+          echo "=========================================="
