@@ -811,6 +811,10 @@ print("\nSnowflake connection established successfully!")
 # 10. CREATE SNOWFLAKE CONNECTION & UPLOAD
 # ============================================================
 
+# ============================================================
+# 10. CREATE SNOWFLAKE CONNECTION & UPLOAD
+# ============================================================
+
 try:
     conn = get_snowflake_connection()
     print("\nSnowflake connection established successfully!")
@@ -827,8 +831,18 @@ try:
         quote_identifiers=False
     )
 
+    print("\n========================================")
+    print("FLOORSHEET UPLOAD RESULT")
+    print("========================================")
+    print("Success       :", success)
+    print("Chunks        :", nchunks)
+    print("Rows inserted :", nrows)
+
+    conn.close()
+    print("Snowflake connection closed successfully.")
+
 except Exception as e:
-    print(f"\n[ERROR] Snowflake Operation Failed: {e}")
+    print(f"\n[ERROR] Failed to upload data to Snowflake: {e}")
     # Optional: sys.exit(1) if you want the pipeline to mark as failed
 
     # ========================================================
