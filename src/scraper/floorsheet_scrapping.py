@@ -40,7 +40,11 @@ chrome_options = Options()
 # GitHub Actions / Linux Chrome settings
 # ==========================================
 
-chrome_options = webdriver.ChromeOptions()
+# ==================================================
+# 3. SETUP CHROME (HEADLESS FOR CI/CD RUNNERS)
+# ==================================================
+
+chrome_options = Options()
 
 chrome_options.add_argument("--headless=new")
 chrome_options.add_argument("--no-sandbox")
@@ -48,24 +52,23 @@ chrome_options.add_argument("--disable-dev-shm-usage")
 chrome_options.add_argument("--disable-gpu")
 chrome_options.add_argument("--window-size=1920,1080")
 chrome_options.add_argument("--disable-blink-features=AutomationControlled")
-chrome_options.add_argument("--disable-extensions")
 
 chrome_options.add_argument(
-    "--user-agent=Mozilla/5.0 (X11; Linux x86_64) "
+    "--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/131.0.0.0 Safari/537.36"
 )
 
 driver = webdriver.Chrome(options=chrome_options)
 
-wait = WebDriverWait(driver, 6000)
-
+driver.get(url)
 
 # ==================================================
-# 4. WAIT FOR TABLE
+# 4. WAIT FOR TABLE (INCREASED TIMEOUT)
 # ==================================================
 
-wait = WebDriverWait(driver, 30)
+# Increased wait timeout to 300 seconds (5 minutes) for heavy scraping runs
+wait = WebDriverWait(driver, 300)
 
 wait.until(
     EC.presence_of_element_located(
@@ -74,7 +77,6 @@ wait.until(
 )
 
 print("Website loaded successfully")
-
 
 # ==================================================
 # 5. FUNCTION TO EXTRACT CURRENT PAGE
@@ -277,25 +279,26 @@ while True:
     # Wait for page change
     # ----------------------------------------------
 
+    # ----------------------------------------------
+    # Wait for page change (Soft retry)
+    # ----------------------------------------------
     try:
-
         wait.until(
-            lambda d:
-            d.find_element(
+            lambda d: d.find_element(
                 By.CSS_SELECTOR,
                 "table.table tbody tr td:nth-child(2)"
-            ).text.strip()
-            != old_transaction
+            ).text.strip() != old_transaction
         )
-
     except Exception:
-
-        print(
-            "Could not detect page change."
-        )
-
-        # Give website extra time
-        time.sleep(2)
+        print(f"Page change timed out at page {page_number}. Retrying execution...")
+        time.sleep(5)
+        # Check one more time before stopping
+        current_tx = driver.find_element(
+            By.CSS_SELECTOR, "table.table tbody tr td:nth-child(2)"
+        ).text.strip()
+        if current_tx == old_transaction:
+            print("Page failed to update. Ending scrape.")
+            break
 
 
     # ----------------------------------------------
