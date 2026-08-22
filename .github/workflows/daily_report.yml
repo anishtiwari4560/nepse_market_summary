@@ -32,7 +32,7 @@ jobs:
             --inplace \
             src/scraper/nepse_scrapper.ipynb
 
-      - name: Run NEPSE scraper
+      - name: Run script scraper
         run: |
           jupyter nbconvert \
             --to notebook \
@@ -48,7 +48,7 @@ jobs:
             --inplace \
             src/scraper/floorsheet_scraper.ipynb
 
-      - name: Run NEPSE scraper
+      - name: Run sector summary scraper
         run: |
           jupyter nbconvert \
             --to notebook \
