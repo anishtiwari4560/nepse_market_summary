@@ -26,32 +26,9 @@ jobs:
 
       - name: Run NEPSE scraper
         run: |
-          jupyter nbconvert \
+          python -m jupyter nbconvert \
             --to notebook \
             --execute \
             --inplace \
+            --ExecutePreprocessor.kernel_name=python3 \
             src/scraper/nepse_scrapper.ipynb
-
-      - name: Run script scraper
-        run: |
-          jupyter nbconvert \
-            --to notebook \
-            --execute \
-            --inplace \
-            src/scraper/script_scrapping_ml_light.ipynb
-
-      - name: Run floorsheet scraper
-        run: |
-          jupyter nbconvert \
-            --to notebook \
-            --execute \
-            --inplace \
-            src/scraper/floorsheet_scraper.ipynb
-
-      - name: Run sector summary scraper
-        run: |
-          jupyter nbconvert \
-            --to notebook \
-            --execute \
-            --inplace \
-            src/scraper/sector_summary_scrapping.ipynb
