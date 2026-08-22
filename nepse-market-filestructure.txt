@@ -18,13 +18,11 @@ nepse-market-report/
 │
 ├── src/
 │   ├── scraper/
-│   │   ├── __init__.py
-│   │   ├── nepse_scraper.py
-│   │   ├── stock_scraper.py
-│   │   ├── floorsheet_scraper.py
-│   │   ├── market_summary_scraper.py
-│   │   ├── sector_summary_scraper.py
-│   │   └── historical_stock_scraper.py
+│   │   |
+│   │   ├── nepse_scraper.ipypy
+│   │   ├── floorsheet_scraper.ipypy
+│   │   ├── script_summary_scrapping.ipynb
+│   │   ├── sector_summary_scrapping.ipypy
 │   │
 │   ├── cleaning/
 │   │   ├── __init__.py
@@ -76,7 +74,7 @@ nepse-market-report/
 │   ├── cleaning/
 │   └── analysis/
 │
-├── .env.example
+├── .env
 ├── .gitignore
 ├── requirements.txt
 ├── README.md

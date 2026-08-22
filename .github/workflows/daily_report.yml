@@ -24,11 +24,6 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run NEPSE scraper
+      - name: Run floorsheer scrapping
         run: |
-          python -m jupyter nbconvert \
-            --to notebook \
-            --execute \
-            --inplace \
-            --ExecutePreprocessor.kernel_name=python3 \
-            src/scraper/nepse_scrapper.ipynb
+          python src/scraper/floorsheet_scrapping.py
