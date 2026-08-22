@@ -6,3 +6,5 @@ matplotlib
 jinja2
 python-dotenv
 openpyxl
+nbconvert
+ipykernel
