@@ -8,29 +8,56 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # ==========================================
+      # 1. Checkout repository
+      # ==========================================
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # ==========================================
+      # 2. Setup Python
+      # ==========================================
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
+      # ==========================================
+      # 3. Setup Chrome
+      # ==========================================
       - name: Setup Chrome
         uses: browser-actions/setup-chrome@v1
 
+      # ==========================================
+      # 4. Install Python dependencies
+      # ==========================================
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
 
-      - name: Verify installed packages
+          # Explicitly install Selenium
+          # This guarantees Selenium is available
+          python -m pip install selenium
+
+      # ==========================================
+      # 5. Verify Python and dependencies
+      # ==========================================
+      - name: Verify environment
         run: |
           python --version
           python -m pip --version
+
+          echo "Checking Selenium..."
           python -m pip show selenium
           python -c "import selenium; print('Selenium version:', selenium.__version__)"
 
+          echo "Checking Chrome..."
+          google-chrome --version || google-chrome-stable --version
+
+      # ==========================================
+      # 6. Run floorsheet scraper
+      # ==========================================
       - name: Run floorsheet scraping
         run: |
           python src/scraper/floorsheet_scrapping.py
