@@ -58,7 +58,7 @@ chrome_options.add_argument(
 
 driver = webdriver.Chrome(options=chrome_options)
 
-wait = WebDriverWait(driver, 60)
+wait = WebDriverWait(driver, 6000)
 
 
 # ==================================================
