@@ -655,19 +655,17 @@ from snowflake.connector.pandas_tools import write_pandas
 # 1. FIND PROJECT ROOT
 # ============================================================
 
-project_root = Path.cwd()
-
-while (
-    not (project_root / ".env").exists()
-    and project_root != project_root.parent
-):
-    project_root = project_root.parent
 
 
-if not (project_root / ".env").exists():
-    raise FileNotFoundError(
-        "Could not find .env file in project root."
-    )
+project_root = Path(__file__).resolve().parents[2]
+
+# Load local .env if present (Local Development)
+env_file = project_root / ".env"
+if env_file.exists():
+    load_dotenv(env_file)
+    print("Loaded local .env file.")
+else:
+    print("No .env file found. Reading credentials from environment directly.")
 
 
 # ============================================================
