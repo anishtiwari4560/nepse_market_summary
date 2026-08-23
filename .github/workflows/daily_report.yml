@@ -1,7 +1,19 @@
 name: Daily NEPSE Market Report
 
 on:
+  # ==========================================
+  # MANUAL TRIGGER
+  # ==========================================
   workflow_dispatch:
+
+  # ==========================================
+  # AUTOMATIC TRIGGER
+  # Monday–Friday at 4:30 PM Nepal Time
+  # 4:30 PM NPT = 10:45 AM UTC
+  # ==========================================
+  schedule:
+    - cron: "45 10 * * 1-5"
+
 
 jobs:
   scraping:
@@ -10,13 +22,14 @@ jobs:
     steps:
 
       # ==========================================
-      # 1. Checkout repository
+      # 1. CHECKOUT REPOSITORY
       # ==========================================
       - name: Checkout repository
         uses: actions/checkout@v4
 
+
       # ==========================================
-      # 2. Setup Python
+      # 2. SETUP PYTHON
       # ==========================================
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -24,21 +37,24 @@ jobs:
           python-version: "3.11"
           cache: "pip"
 
+
       # ==========================================
-      # 3. Setup Chrome
+      # 3. SETUP CHROME
       # ==========================================
       - name: Setup Chrome
         uses: browser-actions/setup-chrome@v1
 
+
       # ==========================================
-      # 4. Verify Chrome
+      # 4. VERIFY CHROME
       # ==========================================
       - name: Verify Chrome
         run: |
           google-chrome --version || google-chrome-stable --version
 
+
       # ==========================================
-      # 5. Install Python dependencies
+      # 5. INSTALL PYTHON DEPENDENCIES
       # ==========================================
       - name: Install dependencies
         run: |
@@ -48,8 +64,9 @@ jobs:
           # Make sure Selenium is installed
           python -m pip install selenium
 
+
       # ==========================================
-      # 6. Create .env from GitHub Secret
+      # 6. CREATE .ENV FROM GITHUB SECRET
       # ==========================================
       - name: Create environment file
         env:
@@ -57,20 +74,24 @@ jobs:
         run: |
           printf '%s\n' "$SNOWFLAKE_ENV" > .env
 
+
       # ==========================================
-      # 7. Verify Python environment
+      # 7. VERIFY PYTHON ENVIRONMENT
       # ==========================================
       - name: Verify environment
         run: |
+
           echo "=========================================="
           echo "Python version"
           echo "=========================================="
           python --version
 
+
           echo "=========================================="
           echo "Pip version"
           echo "=========================================="
           python -m pip --version
+
 
           echo "=========================================="
           echo "Selenium"
@@ -78,6 +99,7 @@ jobs:
           python -m pip show selenium
 
           python -c "import selenium; print('Selenium version:', selenium.__version__)"
+
 
           echo "=========================================="
           echo "Testing imports"
@@ -95,55 +117,65 @@ jobs:
           print("All required imports successful!")
           PY
 
+
       # ==========================================
-      # 8. Run Floorsheet scraper
+      # 8. RUN FLOORSHEET SCRAPER
       # ==========================================
       - name: Run floorsheet scraper
         run: |
+
           echo "=========================================="
           echo "Running Floorsheet Scraper"
           echo "=========================================="
 
           python src/scraper/floorsheet_scrapping.py
 
+
       # ==========================================
-      # 9. Run NEPSE scraper
+      # 9. RUN NEPSE SCRAPER
       # ==========================================
       - name: Run NEPSE scraper
         run: |
+
           echo "=========================================="
           echo "Running NEPSE Scraper"
           echo "=========================================="
 
           python src/scraper/nepse_scrapper.py
 
+
       # ==========================================
-      # 10. Run Sector Summary scraper
+      # 10. RUN SECTOR SUMMARY SCRAPER
       # ==========================================
       - name: Run sector summary scraper
         run: |
+
           echo "=========================================="
           echo "Running Sector Summary Scraper"
           echo "=========================================="
 
           python src/scraper/sector_summary_scrapping.py
 
+
       # ==========================================
-      # 11. Run Stock scraper
+      # 11. RUN STOCK SCRAPER
       # ==========================================
       - name: Run stock scraper
         run: |
+
           echo "=========================================="
           echo "Running Stock Scraper"
           echo "=========================================="
 
           python src/scraper/Script_scrapping_ml_light.py
 
+
       # ==========================================
-      # 12. Completed
+      # 12. PIPELINE COMPLETED
       # ==========================================
       - name: Scraping completed
         run: |
+
           echo "=========================================="
           echo "ALL NEPSE SCRAPERS COMPLETED SUCCESSFULLY"
           echo "=========================================="
