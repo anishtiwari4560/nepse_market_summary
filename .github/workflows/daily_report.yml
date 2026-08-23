@@ -137,7 +137,7 @@ jobs:
           echo "Running Stock Scraper"
           echo "=========================================="
 
-          python src/scraper/stock_scrapping_ml.py
+          python src/scraper/Script_scrapping_ml_light.py
 
       # ==========================================
       # 12. Completed
