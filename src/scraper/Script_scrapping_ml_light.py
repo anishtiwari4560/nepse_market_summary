@@ -1,24 +1,40 @@
 # # Stock Data Scraper## Lightweight version: scrape → clean → add sector → save daily CSV → update historical CSV → upload to Snowflake.
 
+# ============================================================
+# 1. IMPORT REQUIRED LIBRARIES
+# ============================================================
+
+import os
 import sys
+import re
 from datetime import date
 from pathlib import Path
 
 import pandas as pd
 import requests
 from bs4 import BeautifulSoup
+from dotenv import load_dotenv
+import snowflake.connector
 from snowflake.connector.pandas_tools import write_pandas
 
 URL = "https://www.sharesansar.com/today-share-price"
 TODAY = date.today()
 
-# Find project root from the notebook location
+# ============================================================
+# 2. FIND PROJECT ROOT AND LOAD .ENV
+# ============================================================
+# We search upward until we find the project root containing .env.
+# The .env file stores Snowflake credentials securely.
+
 PROJECT_ROOT = Path.cwd()
 while PROJECT_ROOT != PROJECT_ROOT.parent and not (PROJECT_ROOT / ".env").exists():
     PROJECT_ROOT = PROJECT_ROOT.parent
 
 if not (PROJECT_ROOT / ".env").exists():
     raise FileNotFoundError("Project root / .env not found.")
+
+# Load Snowflake credentials from the project's .env file.
+load_dotenv(PROJECT_ROOT / ".env")
 
 print(f"Project root: {PROJECT_ROOT}")
 
@@ -242,48 +258,78 @@ print(f"Daily file     : {daily_file}")
 print(f"Historical file: {history_file}")
 print(f"Historical rows: {len(historic_df)}")
 
-# Upload to Snowflake using the existing project connection
-database_path = PROJECT_ROOT / "src" / "database"
-sys.path.insert(0, str(database_path))
+# ============================================================
+# 10. PREPARE DATA FOR SNOWFLAKE
+# ============================================================
+# IMPORTANT: This follows the same Snowflake pattern used in
+# nepse_scrapper.py: connect -> prepare -> validate -> upload.
+# ============================================================
 
-from snowflake_connection import get_snowflake_connection
+# ------------------------------------------------------------
+# 10.1 CREATE SNOWFLAKE CONNECTION
+# ------------------------------------------------------------
+# Credentials are read from .env instead of being hard-coded.
 
-# Map source columns to MARKET_DATA
-column_mapping = {
-    "S.No": "SNO",
-    "Symbol": "SYMBOL",
-    "Conf.": "CONF",
-    "Open": "OPEN",
-    "High": "HIGH",
-    "Low": "LOW",
-    "Close": "CLOSE",
-    "LTP": "LTP",
-    "Close - LTP": "CLOSE_LTP",
-    "Close - LTP %": "CLOSE_LTP_PCT",
-    "VWAP": "VWAP",
-    "Vol": "VOL",
-    "Prev. Close": "PREV_CLOSE",
-    "Turnover": "TURNOVER",
-    "Trans.": "TRANS",
-    "Diff": "DIFF",
-    "Range": "RANGE",
-    "Diff %": "DIFF_PCT",
-    "Range %": "RANGE_PCT",
-    "VWAP %": "VWAP_PCT",
-    "120 Days": "DAYS_120",
-    "180 Days": "DAYS_180",
-    "52 Weeks High": "WEEKS_52_HIGH",
-    "52 Weeks Low": "WEEKS_52_LOW",
-    "Market Date": "MARKET",
-    "sector": "SECTOR",
-    "Date": "DATE"
-}
+conn = snowflake.connector.connect(
+    account=os.getenv("SNOWFLAKE_ACCOUNT"),
+    user=os.getenv("SNOWFLAKE_USER"),
+    password=os.getenv("SNOWFLAKE_PASSWORD"),
+    warehouse=os.getenv("SNOWFLAKE_WAREHOUSE"),
+    database="NEPSE_DB",
+    schema="NEPSE_SCHEMA"
+)
 
+print("Snowflake connection established successfully!")
+
+
+# ------------------------------------------------------------
+# 10.2 CREATE A COPY FOR SNOWFLAKE
+# ------------------------------------------------------------
+# Keep the original df unchanged.
 snow_df = df.copy()
 snow_df["Date"] = TODAY
+
+
+# ------------------------------------------------------------
+# 10.3 MAP SCRAPED COLUMNS TO SNOWFLAKE COLUMN NAMES
+# ------------------------------------------------------------
+# Website names contain spaces, dots, %, and hyphens.
+# These are converted into database-friendly names.
+
+column_mapping = {
+    "S.No": "SNO", "Symbol": "SYMBOL", "Conf.": "CONF",
+    "Open": "OPEN", "High": "HIGH", "Low": "LOW",
+    "Close": "CLOSE", "LTP": "LTP",
+    "Close - LTP": "CLOSE_LTP", "Close - LTP %": "CLOSE_LTP_PCT",
+    "VWAP": "VWAP", "Vol": "VOL", "Prev. Close": "PREV_CLOSE",
+    "Turnover": "TURNOVER", "Trans.": "TRANS", "Diff": "DIFF",
+    "Range": "RANGE", "Diff %": "DIFF_PCT", "Range %": "RANGE_PCT",
+    "VWAP %": "VWAP_PCT", "120 Days": "DAYS_120",
+    "180 Days": "DAYS_180", "52 Weeks High": "WEEKS_52_HIGH",
+    "52 Weeks Low": "WEEKS_52_LOW", "Market Date": "MARKET",
+    "sector": "SECTOR", "Date": "DATE"
+}
+
 snow_df.rename(columns=column_mapping, inplace=True)
 
-expected = [
+
+# ------------------------------------------------------------
+# 10.4 STANDARDIZE COLUMN NAMES
+# ------------------------------------------------------------
+# Final safety step: uppercase names and replace invalid characters.
+
+snow_df.columns = [
+    re.sub(r"[^A-Z0-9_]", "_", str(col).strip().upper()).strip("_")
+    for col in snow_df.columns
+]
+
+
+# ------------------------------------------------------------
+# 10.5 DEFINE EXPECTED SNOWFLAKE COLUMNS
+# ------------------------------------------------------------
+# The DataFrame must contain these columns before upload.
+
+expected_columns = [
     "SNO", "SYMBOL", "CONF", "OPEN", "HIGH", "LOW", "CLOSE", "LTP",
     "CLOSE_LTP", "CLOSE_LTP_PCT", "VWAP", "VOL", "PREV_CLOSE",
     "TURNOVER", "TRANS", "DIFF", "RANGE", "DIFF_PCT", "RANGE_PCT",
@@ -291,24 +337,50 @@ expected = [
     "WEEKS_52_LOW", "MARKET", "SECTOR", "DATE"
 ]
 
-missing = [c for c in expected if c not in snow_df.columns]
-if missing:
-    raise ValueError(f"Missing MARKET_DATA columns: {missing}")
 
-snow_df = snow_df[expected]
+# ------------------------------------------------------------
+# 10.6 CHECK FOR MISSING COLUMNS
+# ------------------------------------------------------------
+missing_columns = [c for c in expected_columns if c not in snow_df.columns]
 
-numeric = [c for c in expected if c not in {"SYMBOL", "CONF", "MARKET", "SECTOR", "DATE"}]
-for col in numeric:
+if missing_columns:
+    conn.close()
+    raise ValueError(f"Missing columns in Snowflake DataFrame: {missing_columns}")
+
+
+# ------------------------------------------------------------
+# 10.7 KEEP EXACT SNOWFLAKE COLUMN ORDER
+# ------------------------------------------------------------
+snow_df = snow_df[expected_columns]
+
+
+# ------------------------------------------------------------
+# 10.8 CONVERT DATA TYPES
+# ------------------------------------------------------------
+# Numeric market fields -> numeric values
+# DATE -> Python date
+
+numeric_columns = [
+    c for c in expected_columns
+    if c not in {"SYMBOL", "CONF", "MARKET", "SECTOR", "DATE"}
+]
+
+for col in numeric_columns:
     snow_df[col] = pd.to_numeric(snow_df[col], errors="coerce")
 
 snow_df["DATE"] = pd.to_datetime(snow_df["DATE"], errors="coerce").dt.date
 
-conn = get_snowflake_connection()
+
+# ============================================================
+# 11. UPLOAD DATA TO SNOWFLAKE
+# ============================================================
+# auto_create_table=False -> table must already exist.
+# overwrite=False       -> existing table data is preserved.
 
 try:
-    success, chunks, rows, output = write_pandas(
-        conn,
-        snow_df,
+    success, nchunks, nrows, output = write_pandas(
+        conn=conn,
+        df=snow_df,
         database="NEPSE_DB",
         schema="NEPSE_SCHEMA",
         table_name="SCRIPT_DATA",
@@ -317,10 +389,26 @@ try:
         quote_identifiers=False
     )
 
-    print(f"Upload success : {success}")
-    print(f"Rows inserted  : {rows}")
-    print("Table          : NEPSE_DB.NEPSE_SCHEMA.MARKET_DATA")
+    # ========================================================
+    # 12. DISPLAY SNOWFLAKE UPLOAD RESULT
+    # ========================================================
+    print("\n========================================")
+    print("SNOWFLAKE UPLOAD RESULT")
+    print("========================================")
+    print("Success       :", success)
+    print("Rows inserted :", nrows)
+    print("Chunks        :", nchunks)
+    print("Table         : NEPSE_DB.NEPSE_SCHEMA.SCRIPT_DATA")
+
+    if success:
+        print("\nData successfully inserted into NEPSE_DB.NEPSE_SCHEMA.SCRIPT_DATA")
+    else:
+        print("\nData insertion failed.")
 
 finally:
+    # ========================================================
+    # 13. CLOSE SNOWFLAKE CONNECTION
+    # ========================================================
+    # Always close the connection, even when upload fails.
     conn.close()
     print("Snowflake connection closed.")

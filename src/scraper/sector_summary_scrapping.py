@@ -523,25 +523,30 @@ print(
     file_path
 )
 
-# inserting into snow flake
-
-new_data.head(5)
 
 # ============================================================
-# PUSH SECTOR SUMMARY DATA TO SNOWFLAKE
+# 14. PUSH SECTOR SUMMARY DATA TO SNOWFLAKE
+# ============================================================
+# This section follows the same Snowflake pattern used in
+# nepse_scrapper.py:
+#
+#   1. Find project root
+#   2. Load .env
+#   3. Create Snowflake connection
+#   4. Prepare DataFrame
+#   5. Validate expected columns
+#   6. Keep exact column order
+#   7. Upload with write_pandas()
+#   8. Display upload result
+#   9. Close connection
 # ============================================================
 
-import os
-import sys
-import re
-import pandas as pd
-
-from pathlib import Path
-from snowflake.connector.pandas_tools import write_pandas
-
-
 # ============================================================
-# 1. FIND PROJECT ROOT
+# 14.1 FIND PROJECT ROOT
+# ============================================================
+# We search upward until we find the project's .env file.
+# This makes the script work even when it is started from
+# a subfolder of the project.
 # ============================================================
 
 project_root = Path.cwd()
@@ -557,54 +562,96 @@ if not (project_root / ".env").exists():
         "Could not find .env file in project root."
     )
 
-
-# ============================================================
-# 2. IMPORT EXISTING SNOWFLAKE CONNECTION
-# ============================================================
-
-database_path = project_root / "src" / "database"
-
-if str(database_path) not in sys.path:
-    sys.path.insert(0, str(database_path))
-
-from snowflake_connection import get_snowflake_connection
+print(f"\nProject root found: {project_root}")
 
 
 # ============================================================
-# 3. PREPARE DATA
+# 14.2 LOAD SNOWFLAKE CREDENTIALS FROM .ENV
+# ============================================================
+# Credentials are kept in .env instead of being hard-coded
+# directly inside this Python file.
 # ============================================================
 
-print("Original data shape:", new_data.shape)
+load_dotenv(project_root / ".env")
 
-# new_data stores DATE in the index
-df = new_data.reset_index()
+print("Environment variables loaded.")
 
-# Rename Date column to DATE
-df = df.rename(columns={"Date": "DATE"})
 
-# Normalize column names
-df.columns = [
+# ============================================================
+# 14.3 CREATE SNOWFLAKE CONNECTION
+# ============================================================
+# Create the connection directly using the same approach as
+# the reference NEPSE scraper.
+#
+# The credentials are read from:
+#   SNOWFLAKE_ACCOUNT
+#   SNOWFLAKE_USER
+#   SNOWFLAKE_PASSWORD
+#   SNOWFLAKE_WAREHOUSE
+# ============================================================
+
+conn = snowflake.connector.connect(
+    account=os.getenv("SNOWFLAKE_ACCOUNT"),
+    user=os.getenv("SNOWFLAKE_USER"),
+    password=os.getenv("SNOWFLAKE_PASSWORD"),
+    warehouse=os.getenv("SNOWFLAKE_WAREHOUSE"),
+    database="NEPSE_DB",
+    schema="NEPSE_SCHEMA"
+)
+
+print("Snowflake connection established successfully!")
+
+
+# ============================================================
+# 14.4 PREPARE DATAFRAME FOR SNOWFLAKE
+# ============================================================
+# new_data stores DATE as the DataFrame index.
+# Snowflake needs DATE to be a normal column, so we reset
+# the index first.
+# ============================================================
+
+print("\nOriginal data shape:", new_data.shape)
+
+snow_df = new_data.reset_index()
+
+# Rename Date column to Snowflake-style DATE.
+snow_df.rename(
+    columns={"Date": "DATE"},
+    inplace=True
+)
+
+# ============================================================
+# 14.5 STANDARDIZE COLUMN NAMES
+# ============================================================
+# Snowflake column names are normalized to:
+#   - UPPERCASE
+#   - underscores instead of spaces/special characters
+# ============================================================
+
+snow_df.columns = [
     re.sub(
         r"[^A-Z0-9_]",
         "_",
         str(column).strip().upper()
     ).strip("_")
-    for column in df.columns
+    for column in snow_df.columns
 ]
 
-# Convert DATE to Python date
-if "DATE" in df.columns:
-    df["DATE"] = pd.to_datetime(
-        df["DATE"]
-    ).dt.date
+# Convert DATE into a Python date object.
+snow_df["DATE"] = pd.to_datetime(
+    snow_df["DATE"],
+    errors="coerce"
+).dt.date
 
 
 # ============================================================
-# 4. EXPECTED SNOWFLAKE COLUMNS
+# 14.6 EXPECTED SNOWFLAKE COLUMNS
 # ============================================================
-
-# ============================================================
-# EXPECTED SECTOR_DATA COLUMNS
+# IMPORTANT:
+# These columns must match the SECTOR_DATA table in Snowflake.
+#
+# Keeping this list explicit helps us detect a mismatch
+# BEFORE attempting the upload.
 # ============================================================
 
 expected_columns = [
@@ -614,7 +661,6 @@ expected_columns = [
     # --------------------------------------------------------
     # BANKING SUBINDEX
     # --------------------------------------------------------
-
     "BANKING_SUBINDEX_OPEN",
     "BANKING_SUBINDEX_HIGH",
     "BANKING_SUBINDEX_LOW",
@@ -626,7 +672,6 @@ expected_columns = [
     # --------------------------------------------------------
     # DEVELOPMENT BANK
     # --------------------------------------------------------
-
     "DEVELOPMENT_BANK_INDEX_OPEN",
     "DEVELOPMENT_BANK_INDEX_HIGH",
     "DEVELOPMENT_BANK_INDEX_LOW",
@@ -638,7 +683,6 @@ expected_columns = [
     # --------------------------------------------------------
     # FINANCE
     # --------------------------------------------------------
-
     "FINANCE_INDEX_OPEN",
     "FINANCE_INDEX_HIGH",
     "FINANCE_INDEX_LOW",
@@ -650,7 +694,6 @@ expected_columns = [
     # --------------------------------------------------------
     # HOTELS AND TOURISM
     # --------------------------------------------------------
-
     "HOTELS_AND_TOURISM_OPEN",
     "HOTELS_AND_TOURISM_HIGH",
     "HOTELS_AND_TOURISM_LOW",
@@ -662,7 +705,6 @@ expected_columns = [
     # --------------------------------------------------------
     # HYDROPOWER
     # --------------------------------------------------------
-
     "HYDROPOWER_INDEX_OPEN",
     "HYDROPOWER_INDEX_HIGH",
     "HYDROPOWER_INDEX_LOW",
@@ -674,7 +716,6 @@ expected_columns = [
     # --------------------------------------------------------
     # INVESTMENT
     # --------------------------------------------------------
-
     "INVESTMENT_OPEN",
     "INVESTMENT_HIGH",
     "INVESTMENT_LOW",
@@ -686,7 +727,6 @@ expected_columns = [
     # --------------------------------------------------------
     # LIFE INSURANCE
     # --------------------------------------------------------
-
     "LIFE_INSURANCE_OPEN",
     "LIFE_INSURANCE_HIGH",
     "LIFE_INSURANCE_LOW",
@@ -698,7 +738,6 @@ expected_columns = [
     # --------------------------------------------------------
     # MANUFACTURING AND PROCESSING
     # --------------------------------------------------------
-
     "MANUFACTURING_AND_PROCESSING_OPEN",
     "MANUFACTURING_AND_PROCESSING_HIGH",
     "MANUFACTURING_AND_PROCESSING_LOW",
@@ -710,7 +749,6 @@ expected_columns = [
     # --------------------------------------------------------
     # MICROFINANCE
     # --------------------------------------------------------
-
     "MICROFINANCE_INDEX_OPEN",
     "MICROFINANCE_INDEX_HIGH",
     "MICROFINANCE_INDEX_LOW",
@@ -722,7 +760,6 @@ expected_columns = [
     # --------------------------------------------------------
     # MUTUAL FUND
     # --------------------------------------------------------
-
     "MUTUAL_FUND_OPEN",
     "MUTUAL_FUND_HIGH",
     "MUTUAL_FUND_LOW",
@@ -732,9 +769,8 @@ expected_columns = [
     "MUTUAL_FUND_TURNOVER",
 
     # --------------------------------------------------------
-    # NON LIFE INSURANCE
+    # NON-LIFE INSURANCE
     # --------------------------------------------------------
-
     "NON_LIFE_INSURANCE_OPEN",
     "NON_LIFE_INSURANCE_HIGH",
     "NON_LIFE_INSURANCE_LOW",
@@ -746,7 +782,6 @@ expected_columns = [
     # --------------------------------------------------------
     # OTHERS INDEX
     # --------------------------------------------------------
-
     "OTHERS_INDEX_OPEN",
     "OTHERS_INDEX_HIGH",
     "OTHERS_INDEX_LOW",
@@ -758,7 +793,6 @@ expected_columns = [
     # --------------------------------------------------------
     # TRADING INDEX
     # --------------------------------------------------------
-
     "TRADING_INDEX_OPEN",
     "TRADING_INDEX_HIGH",
     "TRADING_INDEX_LOW",
@@ -768,66 +802,87 @@ expected_columns = [
     "TRADING_INDEX_TURNOVER",
 ]
 
+
 # ============================================================
-# 5. CHECK REQUIRED COLUMNS
+# 14.7 CHECK REQUIRED COLUMNS
+# ============================================================
+# Stop the upload if any expected column is missing.
+# This prevents accidentally inserting an incomplete dataset.
 # ============================================================
 
 missing_columns = [
     column
     for column in expected_columns
-    if column not in df.columns
+    if column not in snow_df.columns
 ]
 
 if missing_columns:
-
-    print("\nMissing columns in DataFrame:")
-
-    for column in missing_columns:
-        print("   ", column)
+    conn.close()
 
     raise ValueError(
-        "DataFrame is missing required sector columns."
+        f"Missing columns in snow_df: {missing_columns}"
     )
 
 
 # ============================================================
-# 6. KEEP EXACT COLUMN ORDER
+# 14.8 KEEP EXACT SNOWFLAKE COLUMN ORDER
+# ============================================================
+# write_pandas() will receive the columns in exactly the
+# same order defined above.
 # ============================================================
 
-df = df[expected_columns]
+snow_df = snow_df[expected_columns]
 
-# Remove duplicate rows inside the DataFrame
-df = df.drop_duplicates()
+# Remove accidental duplicate rows before upload.
+snow_df.drop_duplicates(inplace=True)
 
-# Reset index
-df.reset_index(drop=True, inplace=True)
+# Reset Pandas index so it does not interfere with uploading.
+snow_df.reset_index(drop=True, inplace=True)
 
-print("\nFinal DataFrame shape:", df.shape)
-
-print("\nColumns being uploaded:")
-
-for column in df.columns:
-    print("   ", column)
+print("\nFinal DataFrame shape:", snow_df.shape)
 
 
 # ============================================================
-# 7. CONNECT TO SNOWFLAKE
+# 14.9 CONVERT DATA TYPES
+# ============================================================
+# All sector metrics are numeric.
+# DATE remains a date.
 # ============================================================
 
-conn = get_snowflake_connection()
+numeric_columns = [
+    column
+    for column in expected_columns
+    if column != "DATE"
+]
 
-print("\nSnowflake connection established successfully!")
+for column in numeric_columns:
+    snow_df[column] = pd.to_numeric(
+        snow_df[column],
+        errors="coerce"
+    )
 
 
 # ============================================================
-# 8. INSERT INTO SNOWFLAKE
+# 14.10 UPLOAD DATA TO SNOWFLAKE
+# ============================================================
+# write_pandas() uploads the Pandas DataFrame directly into
+# the existing SECTOR_DATA table.
+#
+# auto_create_table=False
+#     -> Do NOT create a new table automatically.
+#
+# overwrite=False
+#     -> Do NOT overwrite existing Snowflake data.
+#
+# quote_identifiers=False
+#     -> Use the uppercase Snowflake column names directly.
 # ============================================================
 
 try:
 
     success, nchunks, nrows, output = write_pandas(
         conn=conn,
-        df=df,
+        df=snow_df,
         database="NEPSE_DB",
         schema="NEPSE_SCHEMA",
         table_name="SECTOR_DATA",
@@ -836,9 +891,8 @@ try:
         quote_identifiers=False
     )
 
-
     # ========================================================
-    # 9. RESULT
+    # 14.11 DISPLAY UPLOAD RESULT
     # ========================================================
 
     print("\n========================================")
@@ -848,25 +902,24 @@ try:
     print("Success       :", success)
     print("Rows inserted :", nrows)
     print("Chunks        :", nchunks)
+    print("Table         :", "NEPSE_DB.NEPSE_SCHEMA.SECTOR_DATA")
 
     if success:
-
         print(
             "\nData successfully inserted into "
             "NEPSE_DB.NEPSE_SCHEMA.SECTOR_DATA"
         )
-
     else:
-
         raise RuntimeError(
             "Snowflake data insertion failed."
         )
 
-
 finally:
 
     # ========================================================
-    # 10. CLOSE CONNECTION
+    # 14.12 CLOSE SNOWFLAKE CONNECTION
+    # ========================================================
+    # Always close the connection, even if the upload fails.
     # ========================================================
 
     conn.close()
