@@ -19,6 +19,12 @@ jobs:
   scraping:
     runs-on: ubuntu-latest
 
+    # ==========================================
+    # ALLOW GITHUB ACTIONS TO PUSH CHANGES
+    # ==========================================
+    permissions:
+      contents: write
+
     steps:
 
       # ==========================================
@@ -171,7 +177,35 @@ jobs:
 
 
       # ==========================================
-      # 12. PIPELINE COMPLETED
+      # 12. COMMIT AND PUSH UPDATED DATA
+      # ==========================================
+      - name: Commit and push updated data
+        run: |
+
+          echo "=========================================="
+          echo "Checking for file changes"
+          echo "=========================================="
+
+          git status
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add .
+
+          echo "=========================================="
+          echo "Changes to be committed"
+          echo "=========================================="
+
+          git diff --cached --stat
+
+          git commit -m "Update NEPSE market data" || echo "No changes to commit"
+
+          git push
+
+
+      # ==========================================
+      # 13. PIPELINE COMPLETED
       # ==========================================
       - name: Scraping completed
         run: |
