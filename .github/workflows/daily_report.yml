@@ -12,7 +12,8 @@ on:
   # 4:30 PM NPT = 10:45 AM UTC
   # ==========================================
   schedule:
-    - cron: "45 10 * * 1-5"
+    - cron: "30 16 * * 1-5"
+      timezone: "Asia/Kathmandu"
 
 
 jobs:
