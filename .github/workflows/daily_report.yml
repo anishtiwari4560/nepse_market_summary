@@ -8,11 +8,11 @@ on:
 
   # ==========================================
   # AUTOMATIC TRIGGER
-  # Monday–Friday at 5:00 PM Nepal Time
-  # 5:00 PM NPT = 11:15 AM UTC  (NPT is UTC+5:45)
+  # Monday–Friday at 5:55 PM Nepal Time
+  # 5:55 PM NPT = 12:10 PM UTC  (NPT is UTC+5:45)
   # ==========================================
   schedule:
-    - cron: "15 11 * * 1-5"
+    - cron: "10 12 * * 1-5"
 
 
 jobs:
