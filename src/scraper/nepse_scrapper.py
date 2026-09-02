@@ -693,8 +693,4 @@ print("Market summary scraping completed")
 print("====================================")
 
 print(f"\nFiles saved to:")
-<<<<<<< HEAD
 print(output_dir)
-=======
-print(output_dir)
->>>>>>> refs/remotes/origin/main
