@@ -8,12 +8,11 @@ on:
 
   # ==========================================
   # AUTOMATIC TRIGGER
-  # Monday–Friday at 4:30 PM Nepal Time
-  # 4:30 PM NPT = 10:45 AM UTC
+  # Monday–Friday at 5:00 PM Nepal Time
+  # 5:00 PM NPT = 11:15 AM UTC  (NPT is UTC+5:45)
   # ==========================================
   schedule:
-    - cron: "30 16 * * 1-5"
-     
+    - cron: "15 11 * * 1-5"
 
 
 jobs:
@@ -73,13 +72,15 @@ jobs:
 
 
       # ==========================================
-      # 6. CREATE .ENV FROM GITHUB SECRET
+      # 6. CREATE .ENV FROM GITHUB SECRETS
       # ==========================================
       - name: Create environment file
         env:
           SNOWFLAKE_ENV: ${{ secrets.SNOWFLAKE_ENV }}
+          MAIL_SECRETS: ${{ secrets.MAIL_SECRETS }}
         run: |
           printf '%s\n' "$SNOWFLAKE_ENV" > .env
+          printf '%s\n' "$MAIL_SECRETS" >> .env
 
 
       # ==========================================
@@ -178,7 +179,33 @@ jobs:
 
 
       # ==========================================
-      # 12. COMMIT AND PUSH UPDATED DATA
+      # 12. RUN SECTOR ANALYSIS REPORT (builds the PDF)
+      # ==========================================
+      - name: Run sector analysis report
+        run: |
+
+          echo "=========================================="
+          echo "Running NEPSE Summary Report / Sector Analysis"
+          echo "=========================================="
+
+          python src/analysis/nepse_summary_report_sector_analysis__v6.py
+
+
+      # ==========================================
+      # 13. SEND EMAIL REPORT
+      # ==========================================
+      - name: Send email report
+        run: |
+
+          echo "=========================================="
+          echo "Sending NEPSE Report Email"
+          echo "=========================================="
+
+          python src/email/email_sender.py
+
+
+      # ==========================================
+      # 14. COMMIT AND PUSH UPDATED DATA
       # ==========================================
       - name: Commit and push updated data
         run: |
@@ -206,7 +233,7 @@ jobs:
 
 
       # ==========================================
-      # 13. PIPELINE COMPLETED
+      # 15. PIPELINE COMPLETED
       # ==========================================
       - name: Scraping completed
         run: |

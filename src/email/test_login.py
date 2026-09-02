@@ -17,7 +17,7 @@ USAGE:
 import smtplib
 
 EMAIL_USER = "replyno271@gmail.com"
-EMAIL_PASSWORD = "tihslpjizuubposn"  # <-- paste fresh from Google here
+EMAIL_PASSWORD =   # <-- paste fresh from Google here
 
 if EMAIL_PASSWORD == "PASTE_APP_PASSWORD_HERE_NO_SPACES":
     raise SystemExit("Edit this file and paste your actual App Password first.")
