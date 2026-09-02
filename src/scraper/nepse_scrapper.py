@@ -207,10 +207,26 @@ if file_path.exists() and file_path.stat().st_size > 0:
     # File exists and contains data
     existing_df = pd.read_csv(file_path)
 
-    # Prevent duplicate date
+    # Replace existing date if present
     if today in existing_df["Date"].astype(str).values:
 
-        print(f"Data for {today} already exists.")
+        existing_df = existing_df[
+            existing_df["Date"].astype(str) != today
+        ]
+
+        updated_df = pd.concat(
+            [existing_df, flat_df],
+            ignore_index=True
+        )
+
+        updated_df.to_csv(
+            file_path,
+            mode="w",
+            header=True,
+            index=False
+        )
+
+        print(f"Replaced market data for {today}")
 
     else:
 
@@ -639,9 +655,19 @@ for _, row in df.iterrows():
 
         if today_timestamp in existing_df.index:
 
+            existing_df = existing_df[
+                existing_df.index != today_timestamp
+            ]
+
+            updated_df = pd.concat(
+                [existing_df, index_df]
+            ).sort_index()
+
+            updated_df.to_csv(file_path)
+
             print(
                 f"{file_name}: "
-                f"{today} already exists"
+                f"Replaced {today}"
             )
 
         else:
@@ -668,4 +694,3 @@ print("====================================")
 
 print(f"\nFiles saved to:")
 print(output_dir)
-

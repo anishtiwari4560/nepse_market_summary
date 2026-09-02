@@ -4,8 +4,6 @@ __pycache__/
 .env
 data/*.db
 !data/processed/.gitkeep
-reports/daily/*
 !reports/daily/.gitkeep
-reports/charts/*
 !reports/charts/.gitkeep
 

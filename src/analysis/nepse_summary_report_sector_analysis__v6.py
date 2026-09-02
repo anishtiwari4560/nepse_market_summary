@@ -786,7 +786,7 @@ def load_top_gainer_loser_data():
 
     columns_to_remove = [
         "S.No", "Conf.", "High", "Low", "Close - LTP", "Close - LTP %",
-        "LTP", "VWAP", "Trans.", "Diff", "Range", "Diff %", "Range %",
+        "LTP", "VWAP", "Trans.", "Diff", "Range", "Range %",
         "VWAP %", "120 Days", "180 Days", "52 Weeks High", "52 Weeks Low",
         "date"
     ]
@@ -802,10 +802,7 @@ def load_top_gainer_loser_data():
     )
 
     # Same calculation as top_least.py.
-    filtered_stock_df["Pct Change"] = (
-        (filtered_stock_df["Close"] - filtered_stock_df["Open"])
-        / filtered_stock_df["Open"] * 100
-    ).round(2)
+    filtered_stock_df["Pct Change"] = filtered_stock_df["Diff %"]
 
     latest_dates = sorted(filtered_stock_df["Date"].unique())[-TOP_ANALYSIS_DATES:]
 
