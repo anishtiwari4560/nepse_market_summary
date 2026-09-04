@@ -786,7 +786,7 @@ def load_top_gainer_loser_data():
 
     columns_to_remove = [
         "S.No", "Conf.", "High", "Low", "Close - LTP", "Close - LTP %",
-        "LTP", "VWAP", "Trans.", "Diff", "Range", "Range %",
+        "LTP", "VWAP", "Trans.", "Range", "Range %",
         "VWAP %", "120 Days", "180 Days", "52 Weeks High", "52 Weeks Low",
         "date"
     ]
