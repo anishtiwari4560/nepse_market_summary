@@ -188,7 +188,7 @@ jobs:
           echo "Running NEPSE Summary Report / Sector Analysis"
           echo "=========================================="
 
-          python src/analysis/nepse_summary_report_sector_analysis__v7.py
+          python src/analysis/nepse_summary_report_sector_analysis__v8.py
 
 
       # ==========================================
