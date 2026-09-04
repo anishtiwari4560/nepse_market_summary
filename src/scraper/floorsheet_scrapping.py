@@ -646,234 +646,138 @@ print("Shape:", historic_df.shape)
 import sys
 import re
 import pandas as pd
-
 from pathlib import Path
-from snowflake.connector.pandas_tools import write_pandas
-
 
 # ============================================================
-# 1. FIND PROJECT ROOT
+# 12. SNOWFLAKE UPLOAD (OPTIONAL)
 # ============================================================
+# Snowflake is an optional destination. Any Snowflake failure is
+# logged and skipped so the rest of the pipeline can continue.
 
-
-
-project_root = Path(__file__).resolve().parents[2]
-
-# Load local .env if present (Local Development)
-env_file = project_root / ".env"
-if env_file.exists():
-    load_dotenv(env_file)
-    print("Loaded local .env file.")
-else:
-    print("No .env file found. Reading credentials from environment directly.")
-
-
-# ============================================================
-# 2. IMPORT EXISTING SNOWFLAKE CONNECTION
-# ============================================================
-
-database_path = project_root / "src" / "database"
-
-if str(database_path) not in sys.path:
-    sys.path.insert(0, str(database_path))
-
-
-from snowflake_connection import get_snowflake_connection
-
-
-# ============================================================
-# 3. COPY df2
-# ============================================================
-
-df = df2.copy()
-
-
-# ============================================================
-# 4. CLEAN COLUMN NAMES
-# ============================================================
-
-df.columns = [
-    re.sub(
-        r"[^A-Z0-9_]",
-        "_",
-        str(col).strip().upper()
-    ).strip("_")
-    for col in df.columns
-]
-
-
-# ============================================================
-# 5. EXPECTED SNOWFLAKE COLUMNS
-# ============================================================
-
-expected_columns = [
-    "TRANSACTION_NO",
-    "SYMBOL",
-    "BUYER",
-    "SELLER",
-    "QUANTITY",
-    "RATE",
-    "AMOUNT",
-    "SECTOR",
-    "DATE"
-]
-
-
-# ============================================================
-# 6. CHECK COLUMNS
-# ============================================================
-
-missing_columns = [
-    col
-    for col in expected_columns
-    if col not in df.columns
-]
-
-if missing_columns:
-    raise ValueError(
-        f"Missing columns in df2: {missing_columns}"
-    )
-
-
-# Keep only required columns
-df = df[expected_columns]
-
-
-# ============================================================
-# 7. CONVERT DATA TYPES
-# ============================================================
-
-df["TRANSACTION_NO"] = pd.to_numeric(
-    df["TRANSACTION_NO"],
-    errors="coerce"
-)
-
-df["QUANTITY"] = pd.to_numeric(
-    df["QUANTITY"],
-    errors="coerce"
-)
-
-df["RATE"] = pd.to_numeric(
-    df["RATE"],
-    errors="coerce"
-)
-
-df["AMOUNT"] = pd.to_numeric(
-    df["AMOUNT"],
-    errors="coerce"
-)
-
-df["DATE"] = pd.to_datetime(
-    df["DATE"],
-    errors="coerce"
-).dt.date
-
-
-# ============================================================
-# 8. RESET INDEX
-# ============================================================
-
-df.reset_index(drop=True, inplace=True)
-
-
-# ============================================================
-# 9. CHECK DATA
-# ============================================================
-
-print("========================================")
-print("FLOORSHEET DATA")
-print("========================================")
-
-print("Total rows:", len(df))
-print("Total columns:", len(df.columns))
-
-print("\nColumns:")
-print(df.columns.tolist())
-
-print("\nFirst 5 rows:")
-display(df.head())
-
-
-# ============================================================
-# 10. CREATE SNOWFLAKE CONNECTION
-# ============================================================
-
-conn = get_snowflake_connection()
-
-print("\nSnowflake connection established successfully!")
-
-
-# ============================================================
-# 11. INSERT ALL ROWS INTO SNOWFLAKE
-# ============================================================
-
-# ============================================================
-# 10. CREATE SNOWFLAKE CONNECTION & UPLOAD
-# ============================================================
-
-# ============================================================
-# 10. CREATE SNOWFLAKE CONNECTION & UPLOAD
-# ============================================================
+snowflake_enabled = True
+conn = None
 
 try:
-    conn = get_snowflake_connection()
-    print("\nSnowflake connection established successfully!")
-
-    success, nchunks, nrows, output = write_pandas(
-        conn=conn,
-        df=df,
-        database="NEPSE_DB",
-        schema="NEPSE_SCHEMA",
-        table_name="FLOORSHEET",
-        chunk_size=10000,
-        auto_create_table=False,
-        overwrite=False,
-        quote_identifiers=False
-    )
-
-    print("\n========================================")
-    print("FLOORSHEET UPLOAD RESULT")
-    print("========================================")
-    print("Success       :", success)
-    print("Chunks        :", nchunks)
-    print("Rows inserted :", nrows)
-
-    conn.close()
-    print("Snowflake connection closed successfully.")
-
+    from snowflake.connector.pandas_tools import write_pandas
 except Exception as e:
-    print(f"\n[ERROR] Failed to upload data to Snowflake: {e}")
-    # Optional: sys.exit(1) if you want the pipeline to mark as failed
+    snowflake_enabled = False
+    print(f"\n[WARNING] Snowflake connector is unavailable: {e}")
+    print("[WARNING] Skipping Snowflake upload and continuing...")
 
-    # ========================================================
-    # 12. RESULT
-    # ========================================================
+if snowflake_enabled:
+    try:
+        project_root = Path(__file__).resolve().parents[2]
 
-    print("\n========================================")
-    print("FLOORSHEET UPLOAD RESULT")
-    print("========================================")
+        env_file = project_root / ".env"
+        if env_file.exists():
+            load_dotenv(env_file)
+            print("Loaded local .env file.")
+        else:
+            print("No .env file found. Reading credentials from environment directly.")
 
-    print("Success       :", success)
-    print("Chunks        :", nchunks)
-    print("Rows inserted :", nrows)
+        database_path = project_root / "src" / "database"
+        if str(database_path) not in sys.path:
+            sys.path.insert(0, str(database_path))
 
-    if success:
+        from snowflake_connection import get_snowflake_connection
 
-        print(
-            "\nAll floor-sheet records uploaded successfully!"
+    except Exception as e:
+        snowflake_enabled = False
+        print(f"\n[WARNING] Could not initialize Snowflake: {e}")
+        print("[WARNING] Skipping Snowflake upload and continuing...")
+
+if snowflake_enabled:
+    try:
+        # Prepare a separate copy so the main scraped dataframe remains intact.
+        df_snowflake = df2.copy()
+
+        df_snowflake.columns = [
+            re.sub(r"[^A-Z0-9_]", "_", str(col).strip().upper()).strip("_")
+            for col in df_snowflake.columns
+        ]
+
+        expected_columns = [
+            "TRANSACTION_NO", "SYMBOL", "BUYER", "SELLER",
+            "QUANTITY", "RATE", "AMOUNT", "SECTOR", "DATE"
+        ]
+
+        missing_columns = [
+            col for col in expected_columns if col not in df_snowflake.columns
+        ]
+        if missing_columns:
+            raise ValueError(f"Missing columns in df2: {missing_columns}")
+
+        df_snowflake = df_snowflake[expected_columns]
+
+        df_snowflake["TRANSACTION_NO"] = pd.to_numeric(
+            df_snowflake["TRANSACTION_NO"], errors="coerce"
+        )
+        df_snowflake["QUANTITY"] = pd.to_numeric(
+            df_snowflake["QUANTITY"], errors="coerce"
+        )
+        df_snowflake["RATE"] = pd.to_numeric(
+            df_snowflake["RATE"], errors="coerce"
+        )
+        df_snowflake["AMOUNT"] = pd.to_numeric(
+            df_snowflake["AMOUNT"], errors="coerce"
+        )
+        df_snowflake["DATE"] = pd.to_datetime(
+            df_snowflake["DATE"], errors="coerce"
+        ).dt.date
+        df_snowflake.reset_index(drop=True, inplace=True)
+
+        # Connection failure is caught by this try block.
+        print("\nAttempting to connect to Snowflake...")
+        conn = get_snowflake_connection()
+
+        if conn is None:
+            raise ConnectionError("get_snowflake_connection() returned None")
+
+        print("Snowflake connection established successfully!")
+
+        success, nchunks, nrows, output = write_pandas(
+            conn=conn,
+            df=df_snowflake,
+            database="NEPSE_DB",
+            schema="NEPSE_SCHEMA",
+            table_name="FLOORSHEET",
+            chunk_size=10000,
+            auto_create_table=False,
+            overwrite=False,
+            quote_identifiers=False
         )
 
-    else:
+        print("\n========================================")
+        print("FLOORSHEET UPLOAD RESULT")
+        print("========================================")
+        print("Success       :", success)
+        print("Chunks        :", nchunks)
+        print("Rows inserted :", nrows)
 
-        print("\nUpload failed.")
-        print(output)
+        if success:
+            print("\nAll floor-sheet records uploaded to Snowflake successfully!")
+        else:
+            print("\n[WARNING] Snowflake upload failed.")
+            print("Output:", output)
 
-finally:
+    except Exception as e:
+        # Do NOT raise the exception. This is intentional so the
+        # scraper/pipeline does not fail when Snowflake is unavailable.
+        print(f"\n[WARNING] Snowflake connection/upload failed: {e}")
+        print("[WARNING] Skipping Snowflake and continuing the remaining tasks...")
 
-    # ========================================================
-    # 13. CLOSE CONNECTION
-    # ========================================================
+    finally:
+        # Avoid 'conn referenced before assignment' and avoid closing None.
+        if conn is not None:
+            try:
+                conn.close()
+                print("Snowflake connection closed.")
+            except Exception as e:
+                print(f"[WARNING] Could not close Snowflake connection: {e}")
+else:
+    print("\n[INFO] Snowflake is unavailable. Skipping Snowflake upload.")
 
-    conn.close()
-
-    print("\nSnowflake connection closed.")
+print("\n========================================")
+print("PIPELINE CONTINUED")
+print("========================================")
+print("Snowflake step completed or skipped safely.")

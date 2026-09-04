@@ -11,9 +11,6 @@ from pathlib import Path
 
 import pandas as pd
 from dotenv import load_dotenv
-import snowflake.connector
-from snowflake.connector.pandas_tools import write_pandas
-
 
 from dotenv import load_dotenv
 
@@ -265,175 +262,184 @@ print(flat_df.T)
 
 
 # ============================================================
-# 1. FIND PROJECT ROOT
+# SNOWFLAKE UPLOAD (OPTIONAL)
 # ============================================================
+# IMPORTANT:
+# Snowflake is treated as an OPTIONAL step.
+# If the connection fails, credentials are missing, or the upload fails,
+# the script will print the error and CONTINUE with the remaining tasks.
+# =====================================================
+try:
+    # Import Snowflake here instead of at the top of the file.
+    # This prevents the whole script from stopping if the package is unavailable.
+    import snowflake.connector
+    from snowflake.connector.pandas_tools import write_pandas
 
-project_root = Path.cwd()
+    # ------------------------------------------------------------
+    # 1. FIND PROJECT ROOT
+    # ------------------------------------------------------------
+    sf_project_root = Path.cwd()
 
-while not (project_root / ".env").exists() and project_root != project_root.parent:
-    project_root = project_root.parent
+    while (
+        not (sf_project_root / ".env").exists()
+        and sf_project_root != sf_project_root.parent
+    ):
+        sf_project_root = sf_project_root.parent
 
-if not (project_root / ".env").exists():
-    raise FileNotFoundError(
-        "Could not find .env file in project root."
+    if not (sf_project_root / ".env").exists():
+        raise FileNotFoundError(
+            "Could not find .env file in project root."
+        )
+
+    # ------------------------------------------------------------
+    # 2. LOAD .ENV
+    # ------------------------------------------------------------
+    load_dotenv(sf_project_root / ".env")
+
+    # ------------------------------------------------------------
+    # 3. CREATE SNOWFLAKE CONNECTION
+    # ------------------------------------------------------------
+    print("\nAttempting Snowflake connection...")
+
+    conn = snowflake.connector.connect(
+        account=os.getenv("SNOWFLAKE_ACCOUNT"),
+        user=os.getenv("SNOWFLAKE_USER"),
+        password=os.getenv("SNOWFLAKE_PASSWORD"),
+        warehouse=os.getenv("SNOWFLAKE_WAREHOUSE"),
+        database="NEPSE_DB",
+        schema="NEPSE_SCHEMA"
     )
 
+    print("Snowflake connection established successfully!")
 
-# ============================================================
-# 2. LOAD .ENV
-# ============================================================
+    try:
+        # --------------------------------------------------------
+        # 4. PREPARE flat_df
+        # --------------------------------------------------------
+        snowflake_df = flat_df.copy()
 
-load_dotenv(project_root / ".env")
+        snowflake_df.columns = [
+            re.sub(
+                r"[^A-Z0-9_]",
+                "_",
+                str(col).strip().upper()
+            ).strip("_")
+            for col in snowflake_df.columns
+        ]
 
+        # Convert DATE
+        snowflake_df["DATE"] = pd.to_datetime(
+            snowflake_df["DATE"]
+        ).dt.date
 
-# ============================================================
-# 3. CREATE SNOWFLAKE CONNECTION
-# ============================================================
+        # Reset index
+        snowflake_df.reset_index(drop=True, inplace=True)
 
-conn = snowflake.connector.connect(
-    account=os.getenv("SNOWFLAKE_ACCOUNT"),
-    user=os.getenv("SNOWFLAKE_USER"),
-    password=os.getenv("SNOWFLAKE_PASSWORD"),
-    warehouse=os.getenv("SNOWFLAKE_WAREHOUSE"),
-    database="NEPSE_DB",
-    schema="NEPSE_SCHEMA"
-)
+        # --------------------------------------------------------
+        # 5. EXPECTED SNOWFLAKE COLUMNS
+        # --------------------------------------------------------
+        expected_columns = [
+            "DATE",
+            "NEPSE_OPEN",
+            "NEPSE_HIGH",
+            "NEPSE_LOW",
+            "NEPSE_CLOSE",
+            "NEPSE_POINT_CHANGE",
+            "NEPSE_PCT_CHANGE",
+            "NEPSE_TURNOVER",
+            "SENSITIVE_OPEN",
+            "SENSITIVE_HIGH",
+            "SENSITIVE_LOW",
+            "SENSITIVE_CLOSE",
+            "SENSITIVE_POINT_CHANGE",
+            "SENSITIVE_PCT_CHANGE",
+            "SENSITIVE_TURNOVER",
+            "FLOAT_OPEN",
+            "FLOAT_HIGH",
+            "FLOAT_LOW",
+            "FLOAT_CLOSE",
+            "FLOAT_POINT_CHANGE",
+            "FLOAT_PCT_CHANGE",
+            "FLOAT_TURNOVER",
+            "SENSITIVE_FLOAT_OPEN",
+            "SENSITIVE_FLOAT_HIGH",
+            "SENSITIVE_FLOAT_LOW",
+            "SENSITIVE_FLOAT_CLOSE",
+            "SENSITIVE_FLOAT_POINT_CHANGE",
+            "SENSITIVE_FLOAT_PCT_CHANGE",
+            "SENSITIVE_FLOAT_TURNOVER"
+        ]
 
-print("Snowflake connection established successfully!")
+        # --------------------------------------------------------
+        # 6. CHECK COLUMNS
+        # --------------------------------------------------------
+        missing_columns = [
+            col for col in expected_columns
+            if col not in snowflake_df.columns
+        ]
 
+        if missing_columns:
+            raise ValueError(
+                f"Missing columns in flat_df: {missing_columns}"
+            )
 
-# ============================================================
-# 4. PREPARE flat_df
-# ============================================================
+        # Keep exact Snowflake column order
+        snowflake_df = snowflake_df[expected_columns]
 
-flat_df.columns = [
-    re.sub(
-        r"[^A-Z0-9_]",
-        "_",
-        str(col).strip().upper()
-    ).strip("_")
-    for col in flat_df.columns
-]
+        # --------------------------------------------------------
+        # 7. INSERT INTO SNOWFLAKE
+        # --------------------------------------------------------
+        success, nchunks, nrows, output = write_pandas(
+            conn=conn,
+            df=snowflake_df,
+            database="NEPSE_DB",
+            schema="NEPSE_SCHEMA",
+            table_name="MARKET_SUMMARY",
+            auto_create_table=False,
+            overwrite=False
+        )
 
-# Convert DATE
-flat_df["DATE"] = pd.to_datetime(
-    flat_df["DATE"]
-).dt.date
+        # --------------------------------------------------------
+        # 8. RESULT
+        # --------------------------------------------------------
+        print("\n========================================")
+        print("SNOWFLAKE UPLOAD RESULT")
+        print("========================================")
+        print("Success       :", success)
+        print("Rows inserted :", nrows)
+        print("Chunks        :", nchunks)
 
-# Reset index
-flat_df.reset_index(drop=True, inplace=True)
+        if success:
+            print(
+                "\nData successfully inserted into "
+                "NEPSE_DB.NEPSE_SCHEMA.MARKET_SUMMARY"
+            )
+        else:
+            print("\nData insertion failed. Continuing remaining tasks...")
 
+    finally:
+        # Always close the connection if it was successfully created.
+        try:
+            conn.close()
+            print("Snowflake connection closed.")
+        except Exception as close_error:
+            print(f"Could not close Snowflake connection: {close_error}")
 
-# ============================================================
-# 5. EXPECTED SNOWFLAKE COLUMNS
-# ============================================================
-
-expected_columns = [
-    "DATE",
-
-    "NEPSE_OPEN",
-    "NEPSE_HIGH",
-    "NEPSE_LOW",
-    "NEPSE_CLOSE",
-    "NEPSE_POINT_CHANGE",
-    "NEPSE_PCT_CHANGE",
-    "NEPSE_TURNOVER",
-
-    "SENSITIVE_OPEN",
-    "SENSITIVE_HIGH",
-    "SENSITIVE_LOW",
-    "SENSITIVE_CLOSE",
-    "SENSITIVE_POINT_CHANGE",
-    "SENSITIVE_PCT_CHANGE",
-    "SENSITIVE_TURNOVER",
-
-    "FLOAT_OPEN",
-    "FLOAT_HIGH",
-    "FLOAT_LOW",
-    "FLOAT_CLOSE",
-    "FLOAT_POINT_CHANGE",
-    "FLOAT_PCT_CHANGE",
-    "FLOAT_TURNOVER",
-
-    "SENSITIVE_FLOAT_OPEN",
-    "SENSITIVE_FLOAT_HIGH",
-    "SENSITIVE_FLOAT_LOW",
-    "SENSITIVE_FLOAT_CLOSE",
-    "SENSITIVE_FLOAT_POINT_CHANGE",
-    "SENSITIVE_FLOAT_PCT_CHANGE",
-    "SENSITIVE_FLOAT_TURNOVER"
-]
-
-
-# ============================================================
-# 6. CHECK COLUMNS
-# ============================================================
-
-missing_columns = [
-    col for col in expected_columns
-    if col not in flat_df.columns
-]
-
-if missing_columns:
-    conn.close()
-
-    raise ValueError(
-        f"Missing columns in flat_df: {missing_columns}"
-    )
-
-
-# Keep exact Snowflake column order
-flat_df = flat_df[expected_columns]
-
-
-# ============================================================
-# 7. INSERT INTO SNOWFLAKE
-# ============================================================
-
-success, nchunks, nrows, output = write_pandas(
-    conn=conn,
-    df=flat_df,
-    database="NEPSE_DB",
-    schema="NEPSE_SCHEMA",
-    table_name="MARKET_SUMMARY",
-    auto_create_table=False,
-    overwrite=False
-)
-
-
-# ============================================================
-# 8. RESULT
-# ============================================================
-
-print("\n========================================")
-print("SNOWFLAKE UPLOAD RESULT")
-print("========================================")
-
-print("Success       :", success)
-print("Rows inserted :", nrows)
-print("Chunks        :", nchunks)
-
-if success:
-    print(
-        "\nData successfully inserted into "
-        "NEPSE_DB.NEPSE_SCHEMA.MARKET_SUMMARY"
-    )
-else:
-    print("\nData insertion failed.")
+except Exception as snowflake_error:
+    # ------------------------------------------------------------
+    # IMPORTANT:
+    # Any Snowflake-related error is caught here.
+    # We DO NOT raise the error again, so the script continues.
+    # ------------------------------------------------------------
+    print("\n========================================")
+    print("SNOWFLAKE STEP SKIPPED")
+    print("========================================")
+    print(f"Reason: {snowflake_error}")
+    print("Continuing with the remaining tasks...\n")
 
 
-# ============================================================
-# 9. CLOSE CONNECTION
-# ============================================================
-
-conn.close()
-
-print("Snowflake connection closed.")
-
-#==================================================
-# 2. FIND MARKET SUMMARY TABLE
-# ==================================================
-
+#===========================================# 2. FIND MARKET SUMMARY TABLE
+# ===========================================
 table = soup.find(
     "table",
     class_="table table-bordered table-striped table-hover"
@@ -445,10 +451,8 @@ if table is None:
     )
 
 
-# ==================================================
-# 3. CREATE df
-# ==================================================
-
+# ===========================================# 3. CREATE df
+# ===========================================
 data = []
 
 for row in table.select("tbody tr"):
@@ -483,10 +487,8 @@ df = pd.DataFrame(
 )
 
 
-# ==================================================
-# 4. CLEAN NUMERIC DATA
-# ==================================================
-
+# ===========================================# 4. CLEAN NUMERIC DATA
+# ===========================================
 numeric_columns = [
     "Open",
     "High",
@@ -510,10 +512,8 @@ print("Scraped Data:")
 print(df)
 
 
-# ==================================================
-# 5. FIND PROJECT ROOT
-# ==================================================
-
+# ===========================================# 5. FIND PROJECT ROOT
+# ===========================================
 current_path = Path.cwd()
 
 project_root = None
@@ -536,10 +536,8 @@ if project_root is None:
     )
 
 
-# ==================================================
-# 6. OUTPUT DIRECTORY
-# ==================================================
-
+# ===========================================# 6. OUTPUT DIRECTORY
+# ===========================================
 output_dir = (
     project_root
     / "data"
@@ -553,17 +551,13 @@ output_dir.mkdir(
 )
 
 
-# ==================================================
-# 7. TODAY'S DATE
-# ==================================================
-
+# ===========================================# 7. TODAY'S DATE
+# ===========================================
 today = date.today().isoformat()
 
 
-# ==================================================
-# 8. CREATE SEPARATE FILE FOR EACH INDEX
-# ==================================================
-
+# ===========================================# 8. CREATE SEPARATE FILE FOR EACH INDEX
+# ===========================================
 for _, row in df.iterrows():
 
     # ----------------------------------------------
@@ -684,17 +678,12 @@ for _, row in df.iterrows():
             )
 
 
-# ==================================================
-# 9. FINISHED
-# ==================================================
-
+# ===========================================# 9. FINISHED
+# ===========================================
 print("\n====================================")
 print("Market summary scraping completed")
 print("====================================")
 
 print(f"\nFiles saved to:")
-<<<<<<< HEAD
 print(output_dir)
-=======
 print(output_dir)
->>>>>>> refs/remotes/origin/main

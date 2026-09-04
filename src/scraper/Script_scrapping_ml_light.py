@@ -27,16 +27,26 @@ TODAY = date.today()
 # The .env file stores Snowflake credentials securely.
 
 PROJECT_ROOT = Path.cwd()
-while PROJECT_ROOT != PROJECT_ROOT.parent and not (PROJECT_ROOT / ".env").exists():
+
+while (
+    PROJECT_ROOT != PROJECT_ROOT.parent
+    and not (
+        (PROJECT_ROOT / ".env").exists()
+        or (PROJECT_ROOT / "data").exists()
+    )
+):
     PROJECT_ROOT = PROJECT_ROOT.parent
 
-if not (PROJECT_ROOT / ".env").exists():
-    raise FileNotFoundError("Project root / .env not found.")
+# .env is optional because Snowflake is an optional step.
+env_file = PROJECT_ROOT / ".env"
 
-# Load Snowflake credentials from the project's .env file.
-load_dotenv(PROJECT_ROOT / ".env")
-
-print(f"Project root: {PROJECT_ROOT}")
+if env_file.exists():
+    load_dotenv(env_file)
+    print(f"Project root: {PROJECT_ROOT}")
+    print(f".env loaded: {env_file}")
+else:
+    print(f"Project root: {PROJECT_ROOT}")
+    print(".env not found - Snowflake upload will be skipped if credentials are unavailable.")
 
 # Scrape table
 response = requests.get(
@@ -94,138 +104,21 @@ from IPython.display import display
 print(f"Scraped {len(df)} stocks.")
 display(df.head())
 
-# Sector-wise script lists
-Bank = ["NABIL", "NIMB", "SCB", "HBL", "SBI", "EBL", "NICA", "MBL", "LSL", "KBL",
-        "SBL", "SANIMA", "NMB", "PRVU", "GBIME", "CZBIL", "PCBL", "ADBL", "NBL"]
+# ============================================================
+# 7. LOAD SECTOR MAPPING
+# ============================================================
+# Sector lists are kept in a separate file so new sectors/scripts
+# can be added without modifying this scraper.
+try:
+    from sector_mapping import SECTOR_MAPPING
+except ImportError as e:
+    print(f"Sector mapping file could not be loaded: {e}")
+    print("Continuing without sector mapping...")
+    SECTOR_MAPPING = {}
 
-manufacturing = ["BNL", "NLO", "BNT", "UNL", "HDL", "SHIVM", "GCIL", "SONA",
-                "SARBTM", "OMPL", "SAGAR", "SAIL", "SYPNL", "RSML", "PCIL", "SOPL", "ECL"]
+df["sector"] = df["Symbol"].map(SECTOR_MAPPING).fillna("Unknown")
 
-hotel_and_tourism = ["SHL", "TRH", "OHL", "CGH", "KDL", "CITY", "BANDIPUR", "HFIN"]
-
-other = ["NTC", "NRIC", "NRM", "MKCL", "NWCL", "HRL", "PURE", "TTL"]
-
-hydropower = [
-    "NHPC", "BPCL", "CHCL", "AHPC", "SHPC", "RIDI", "BARUN", "API",
-    "NGPL", "KKHC", "DHPL", "AKPL", "SPDL", "UMHL", "CHL", "HPPL",
-    "NHDL", "RADHI", "PMHPL", "KPCL", "AKJCL", "JOSHI", "UPPER", "GHL",
-    "UPCL", "MHNL", "PPCL", "HURJA", "UNHPL", "RHPL", "SJCL", "HDHPC",
-    "LEC", "SSHL", "MEN", "UMRH", "GLH", "SHEL", "RURU", "MKJC",
-    "SAHAS", "TPC", "SPC", "NYADI", "MBJC", "BNHC", "GVL", "BHL",
-    "RFPL", "DORDI", "BHDC", "HHL", "UHEWA", "SGHC", "MHL", "USHEC",
-    "RHGCL", "SPHL", "PPL", "SIKLES", "EHPL", "PHCL", "BHPL", "SMHL",
-    "SPL", "SMH", "MKHC", "AHL", "TAMOR", "MHCL", "SMJC", "MAKAR",
-    "MKHL", "DOLTI", "BEDC", "MCHL", "IHL", "MEL", "RAWA", "USHL",
-    "TSHL", "KBSH", "MEHL", "ULHC", "MANDU", "BGWT", "MSHL", "MMKJL",
-    "TVCL", "VLUCL", "CKHL", "SANVI", "BHCL", "HIMSTAR", "MABEL", "DHEL",
-    "BUNGAL", "SOHL", "BJHL", "SKHL", "RLEL", "SKHEL", "SIPD", "KHPL",
-    "APHL", "YMHL", "TPKHL", "SNORL", "SGHL", "KAHL", "MEPDL"
-]
-
-trading = ["STC", "BBC"]
-
-non_life_insurance = [
-    "NICL", "RBCL", "HEI", "UAIL", "SPIL", "NIL", "PRIN",
-    "SALICO", "IGI", "SICL", "NLG", "SGIC", "NMIC"
-]
-
-development_bank = [
-    "NABBC", "EDBL", "LBBL", "MDB", "MLBL", "GBBL", "JBBL", "CORBL",
-    "KSBBL", "SADBL", "SHINE", "MNBBL", "SINDU", "GRDBL", "SAPDBL", "SABBL"
-]
-
-finance = [
-    "NFS", "GUFL", "BFC", "GFCL", "SIFC", "CFCL", "JFL",
-    "GMFIL", "ICFC", "PROFL", "MPFL", "MFIL", "RLFL"
-]
-
-microfinance = [
-    "NUBL", "CBBL", "DDBL", "SWBBL", "NMLBBL", "FMDBL", "SLBBL", "SKBBL",
-    "GBLBS", "KMCDB", "MLBBL", "LLBS", "VLBS", "HLBSL", "MATRI", "JSLBB",
-    "NMBMF", "GILB", "SWMF", "MERO", "NMFBS", "RSDC", "FOWAD", "SMATA",
-    "MSLB", "SMB", "USLB", "WNLB", "NADEP", "ACLBSL", "SLBSL", "ALBSL",
-    "GMFBS", "GLBSL", "SMFBS", "ILBS", "NICLBSL", "SMPDA", "MLBSL", "JBLB",
-    "MLBS", "NESDO", "ULBSL", "CYCL", "AVYAN", "DLBS", "SHLB", "UNLB",
-    "ANLB", "SWASTIK"
-]
-
-life_insurance = [
-    "NLICL", "NLIC", "LICN", "ALICL", "HLI", "SJLIC", "PMLI",
-    "SRLI", "ILI", "RNLI", "SNLI", "CLI", "GMLI", "CREST"
-]
-
-investment = [
-    "CIT", "HIDCL", "NRN", "NIFRA", "CHDC", "ENL", "HATHY"
-]
-mutual_fund = [
-    "SEF", "NBF2", "SIGS2", "NICBF", "NMB50", "SFMF", "LUK", "SLCF",
-    "KEF", "SBCF", "PSF", "NIBSF2", "NICSF", "RMF1", "MMF1", "NBF3",
-    "NICFC", "KDBY", "GIBF1", "NSIF2", "NIBLGF", "SAGF", "SFEF", "PRSF",
-    "RMF2", "SIGS3", "C30MF", "LVF2", "H8020", "NICGF2", "KSY", "NIBLSTF",
-    "MNMF1", "GSY", "NMBHF2", "MBLEF", "RSY", "GBIMESY2", "HLICF", "RBBF40",
-    "CSY", "NSY", "SEF2", "SAEF2", "LSH12", "RSY2"
-]
-
-preference_share = [
-    "NABILPNP",
-    "KSBBLPNP",
-    "SBLPNP",
-    "NMBPNP",
-    "SANIMAPNP",
-    "MBLPNP"
-]
-
-# Create sector mapping
-sector_mapping = {}
-
-for script in Bank:
-    sector_mapping[script] = "Banking"
-
-for script in manufacturing:
-    sector_mapping[script] = "Manufacturing"
-
-for script in hotel_and_tourism:
-    sector_mapping[script] = "Hotel and Tourism"
-
-for script in other:
-    sector_mapping[script] = "Other"
-
-for script in hydropower:
-    sector_mapping[script] = "Hydropower"
-
-for script in trading:
-    sector_mapping[script] = "Trading"
-
-for script in non_life_insurance:
-    sector_mapping[script] = "Non-Life Insurance"
-
-for script in development_bank:
-    sector_mapping[script] = "Development Bank"
-
-for script in finance:
-    sector_mapping[script] = "Finance"
-
-for script in microfinance:
-    sector_mapping[script] = "Microfinance"
-
-for script in life_insurance:
-    sector_mapping[script] = "Life Insurance"
-
-for script in investment:
-    sector_mapping[script] = "Investment"
-
-for script in mutual_fund:
-    sector_mapping[script] = "Mutual Fund"
-
-for script in preference_share:
-    sector_mapping[script] = "Preference Share"
-
-# Create sector column
-df["sector"] = df["Symbol"].map(sector_mapping)
-
-# Add sector
-df["sector"] = df["Symbol"].map(sector_mapping).fillna("Unknown")
-
+print("\nSector distribution:")
 print(df["sector"].value_counts(dropna=False))
 
 # Save daily stock data
@@ -259,156 +152,204 @@ print(f"Historical file: {history_file}")
 print(f"Historical rows: {len(historic_df)}")
 
 # ============================================================
-# 10. PREPARE DATA FOR SNOWFLAKE
+# 10. OPTIONAL: UPLOAD DATA TO SNOWFLAKE
 # ============================================================
-# IMPORTANT: This follows the same Snowflake pattern used in
-# nepse_scrapper.py: connect -> prepare -> validate -> upload.
-# ============================================================
-
-# ------------------------------------------------------------
-# 10.1 CREATE SNOWFLAKE CONNECTION
-# ------------------------------------------------------------
-# Credentials are read from .env instead of being hard-coded.
-
-conn = snowflake.connector.connect(
-    account=os.getenv("SNOWFLAKE_ACCOUNT"),
-    user=os.getenv("SNOWFLAKE_USER"),
-    password=os.getenv("SNOWFLAKE_PASSWORD"),
-    warehouse=os.getenv("SNOWFLAKE_WAREHOUSE"),
-    database="NEPSE_DB",
-    schema="NEPSE_SCHEMA"
-)
-
-print("Snowflake connection established successfully!")
-
-
-# ------------------------------------------------------------
-# 10.2 CREATE A COPY FOR SNOWFLAKE
-# ------------------------------------------------------------
-# Keep the original df unchanged.
-snow_df = df.copy()
-snow_df["Date"] = TODAY
-
-
-# ------------------------------------------------------------
-# 10.3 MAP SCRAPED COLUMNS TO SNOWFLAKE COLUMN NAMES
-# ------------------------------------------------------------
-# Website names contain spaces, dots, %, and hyphens.
-# These are converted into database-friendly names.
-
-column_mapping = {
-    "S.No": "SNO", "Symbol": "SYMBOL", "Conf.": "CONF",
-    "Open": "OPEN", "High": "HIGH", "Low": "LOW",
-    "Close": "CLOSE", "LTP": "LTP",
-    "Close - LTP": "CLOSE_LTP", "Close - LTP %": "CLOSE_LTP_PCT",
-    "VWAP": "VWAP", "Vol": "VOL", "Prev. Close": "PREV_CLOSE",
-    "Turnover": "TURNOVER", "Trans.": "TRANS", "Diff": "DIFF",
-    "Range": "RANGE", "Diff %": "DIFF_PCT", "Range %": "RANGE_PCT",
-    "VWAP %": "VWAP_PCT", "120 Days": "DAYS_120",
-    "180 Days": "DAYS_180", "52 Weeks High": "WEEKS_52_HIGH",
-    "52 Weeks Low": "WEEKS_52_LOW", "Market Date": "MARKET",
-    "sector": "SECTOR", "Date": "DATE"
-}
-
-snow_df.rename(columns=column_mapping, inplace=True)
-
-
-# ------------------------------------------------------------
-# 10.4 STANDARDIZE COLUMN NAMES
-# ------------------------------------------------------------
-# Final safety step: uppercase names and replace invalid characters.
-
-snow_df.columns = [
-    re.sub(r"[^A-Z0-9_]", "_", str(col).strip().upper()).strip("_")
-    for col in snow_df.columns
-]
-
-
-# ------------------------------------------------------------
-# 10.5 DEFINE EXPECTED SNOWFLAKE COLUMNS
-# ------------------------------------------------------------
-# The DataFrame must contain these columns before upload.
-
-expected_columns = [
-    "SNO", "SYMBOL", "CONF", "OPEN", "HIGH", "LOW", "CLOSE", "LTP",
-    "CLOSE_LTP", "CLOSE_LTP_PCT", "VWAP", "VOL", "PREV_CLOSE",
-    "TURNOVER", "TRANS", "DIFF", "RANGE", "DIFF_PCT", "RANGE_PCT",
-    "VWAP_PCT", "DAYS_120", "DAYS_180", "WEEKS_52_HIGH",
-    "WEEKS_52_LOW", "MARKET", "SECTOR", "DATE"
-]
-
-
-# ------------------------------------------------------------
-# 10.6 CHECK FOR MISSING COLUMNS
-# ------------------------------------------------------------
-missing_columns = [c for c in expected_columns if c not in snow_df.columns]
-
-if missing_columns:
-    conn.close()
-    raise ValueError(f"Missing columns in Snowflake DataFrame: {missing_columns}")
-
-
-# ------------------------------------------------------------
-# 10.7 KEEP EXACT SNOWFLAKE COLUMN ORDER
-# ------------------------------------------------------------
-snow_df = snow_df[expected_columns]
-
-
-# ------------------------------------------------------------
-# 10.8 CONVERT DATA TYPES
-# ------------------------------------------------------------
-# Numeric market fields -> numeric values
-# DATE -> Python date
-
-numeric_columns = [
-    c for c in expected_columns
-    if c not in {"SYMBOL", "CONF", "MARKET", "SECTOR", "DATE"}
-]
-
-for col in numeric_columns:
-    snow_df[col] = pd.to_numeric(snow_df[col], errors="coerce")
-
-snow_df["DATE"] = pd.to_datetime(snow_df["DATE"], errors="coerce").dt.date
-
-
-# ============================================================
-# 11. UPLOAD DATA TO SNOWFLAKE
-# ============================================================
-# auto_create_table=False -> table must already exist.
-# overwrite=False       -> existing table data is preserved.
+# Snowflake is OPTIONAL.
+#
+# If connection/authentication/upload fails:
+#   1. Print the error.
+#   2. Skip Snowflake.
+#   3. Continue/finish the scraper normally.
+#
+# This keeps local CSV files independent from Snowflake.
 
 try:
-    success, nchunks, nrows, output = write_pandas(
-        conn=conn,
-        df=snow_df,
-        database="NEPSE_DB",
-        schema="NEPSE_SCHEMA",
-        table_name="SCRIPT_DATA",
-        auto_create_table=False,
-        overwrite=False,
-        quote_identifiers=False
-    )
+    # Import Snowflake only when we actually need it.
+    import snowflake.connector
+    from snowflake.connector.pandas_tools import write_pandas
 
-    # ========================================================
-    # 12. DISPLAY SNOWFLAKE UPLOAD RESULT
-    # ========================================================
-    print("\n========================================")
-    print("SNOWFLAKE UPLOAD RESULT")
-    print("========================================")
-    print("Success       :", success)
-    print("Rows inserted :", nrows)
-    print("Chunks        :", nchunks)
-    print("Table         : NEPSE_DB.NEPSE_SCHEMA.SCRIPT_DATA")
+    # --------------------------------------------------------
+    # 10.1 CHECK SNOWFLAKE CREDENTIALS
+    # --------------------------------------------------------
+    required_env = [
+        "SNOWFLAKE_ACCOUNT",
+        "SNOWFLAKE_USER",
+        "SNOWFLAKE_PASSWORD",
+        "SNOWFLAKE_WAREHOUSE",
+    ]
 
-    if success:
-        print("\nData successfully inserted into NEPSE_DB.NEPSE_SCHEMA.SCRIPT_DATA")
+    missing_env = [
+        key for key in required_env
+        if not os.getenv(key)
+    ]
+
+    if missing_env:
+        print("\n========================================")
+        print("SNOWFLAKE SKIPPED")
+        print("========================================")
+        print("Missing Snowflake settings:", ", ".join(missing_env))
+        print("Local CSV files were saved successfully.")
     else:
-        print("\nData insertion failed.")
+        # ----------------------------------------------------
+        # 10.2 CREATE SNOWFLAKE CONNECTION
+        # ----------------------------------------------------
+        conn = None
 
-finally:
-    # ========================================================
-    # 13. CLOSE SNOWFLAKE CONNECTION
-    # ========================================================
-    # Always close the connection, even when upload fails.
-    conn.close()
-    print("Snowflake connection closed.")
+        try:
+            conn = snowflake.connector.connect(
+                account=os.getenv("SNOWFLAKE_ACCOUNT"),
+                user=os.getenv("SNOWFLAKE_USER"),
+                password=os.getenv("SNOWFLAKE_PASSWORD"),
+                warehouse=os.getenv("SNOWFLAKE_WAREHOUSE"),
+                database="NEPSE_DB",
+                schema="NEPSE_SCHEMA"
+            )
+
+            print("\nSnowflake connection established successfully!")
+
+            # ------------------------------------------------
+            # 10.3 PREPARE COPY FOR SNOWFLAKE
+            # ------------------------------------------------
+            snow_df = df.copy()
+            snow_df["Date"] = TODAY
+
+            column_mapping = {
+                "S.No": "SNO", "Symbol": "SYMBOL", "Conf.": "CONF",
+                "Open": "OPEN", "High": "HIGH", "Low": "LOW",
+                "Close": "CLOSE", "LTP": "LTP",
+                "Close - LTP": "CLOSE_LTP",
+                "Close - LTP %": "CLOSE_LTP_PCT",
+                "VWAP": "VWAP", "Vol": "VOL",
+                "Prev. Close": "PREV_CLOSE",
+                "Turnover": "TURNOVER", "Trans.": "TRANS",
+                "Diff": "DIFF", "Range": "RANGE",
+                "Diff %": "DIFF_PCT", "Range %": "RANGE_PCT",
+                "VWAP %": "VWAP_PCT", "120 Days": "DAYS_120",
+                "180 Days": "DAYS_180",
+                "52 Weeks High": "WEEKS_52_HIGH",
+                "52 Weeks Low": "WEEKS_52_LOW",
+                "Market Date": "MARKET",
+                "sector": "SECTOR", "Date": "DATE"
+            }
+
+            snow_df.rename(columns=column_mapping, inplace=True)
+
+            # Standardize column names.
+            snow_df.columns = [
+                re.sub(
+                    r"[^A-Z0-9_]",
+                    "_",
+                    str(col).strip().upper()
+                ).strip("_")
+                for col in snow_df.columns
+            ]
+
+            expected_columns = [
+                "SNO", "SYMBOL", "CONF", "OPEN", "HIGH", "LOW", "CLOSE",
+                "LTP", "CLOSE_LTP", "CLOSE_LTP_PCT", "VWAP", "VOL",
+                "PREV_CLOSE", "TURNOVER", "TRANS", "DIFF", "RANGE",
+                "DIFF_PCT", "RANGE_PCT", "VWAP_PCT", "DAYS_120",
+                "DAYS_180", "WEEKS_52_HIGH", "WEEKS_52_LOW",
+                "MARKET", "SECTOR", "DATE"
+            ]
+
+            missing_columns = [
+                c for c in expected_columns
+                if c not in snow_df.columns
+            ]
+
+            if missing_columns:
+                raise ValueError(
+                    "Missing columns in Snowflake DataFrame: "
+                    f"{missing_columns}"
+                )
+
+            snow_df = snow_df[expected_columns]
+
+            numeric_columns = [
+                c for c in expected_columns
+                if c not in {
+                    "SYMBOL", "CONF", "MARKET", "SECTOR", "DATE"
+                }
+            ]
+
+            for col in numeric_columns:
+                snow_df[col] = pd.to_numeric(
+                    snow_df[col],
+                    errors="coerce"
+                )
+
+            snow_df["DATE"] = pd.to_datetime(
+                snow_df["DATE"],
+                errors="coerce"
+            ).dt.date
+
+            # ------------------------------------------------
+            # 10.4 UPLOAD
+            # ------------------------------------------------
+            success, nchunks, nrows, output = write_pandas(
+                conn=conn,
+                df=snow_df,
+                database="NEPSE_DB",
+                schema="NEPSE_SCHEMA",
+                table_name="SCRIPT_DATA",
+                auto_create_table=False,
+                overwrite=False,
+                quote_identifiers=False
+            )
+
+            print("\n========================================")
+            print("SNOWFLAKE UPLOAD RESULT")
+            print("========================================")
+            print("Success       :", success)
+            print("Rows inserted :", nrows)
+            print("Chunks        :", nchunks)
+            print("Table         : NEPSE_DB.NEPSE_SCHEMA.SCRIPT_DATA")
+
+            if success:
+                print("\nData successfully inserted into Snowflake.")
+            else:
+                print("\nSnowflake upload failed, but the local files are safe.")
+
+        except Exception as snowflake_error:
+            print("\n========================================")
+            print("SNOWFLAKE SKIPPED")
+            print("========================================")
+            print(f"Reason: {snowflake_error}")
+            print("Continuing without Snowflake...")
+
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                    print("Snowflake connection closed.")
+                except Exception as close_error:
+                    print(
+                        f"Could not close Snowflake connection: "
+                        f"{close_error}"
+                    )
+
+except ImportError as import_error:
+    print("\n========================================")
+    print("SNOWFLAKE SKIPPED")
+    print("========================================")
+    print(f"Snowflake package is not available: {import_error}")
+    print("Install it later if you want Snowflake uploads.")
+    print("Local CSV files are still available.")
+
+except Exception as unexpected_error:
+    print("\n========================================")
+    print("SNOWFLAKE SKIPPED")
+    print("========================================")
+    print(f"Unexpected Snowflake error: {unexpected_error}")
+    print("Continuing without Snowflake...")
+
+# ============================================================
+# 11. FINISHED
+# ============================================================
+
+print("\n====================================")
+print("Stock data scraping completed")
+print("====================================")
+print(f"Daily file     : {daily_file}")
+print(f"Historical file: {history_file}")
