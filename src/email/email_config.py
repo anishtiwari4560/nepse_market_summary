@@ -52,7 +52,7 @@ else:
 # ==========================================
 
 RECIPIENTS = [
-    "anitiw43@gmail.com","roshanach1@gmail.com"
+    "anitiw43@gmail.com",
 ]
 
 # ==========================================
