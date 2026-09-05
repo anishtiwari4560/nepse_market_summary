@@ -2,8 +2,8 @@
 # EMAIL SENDER
 # ==========================================
 """
-Sends the NEPSE daily report PDF to the recipients configured in
-email_config.py.
+Sends the NEPSE daily report (PDF and HTML) to the recipients
+configured in email_config.py.
 
 Run directly to email today's report:
     python email_sender.py
@@ -45,12 +45,21 @@ REPORTS_DIR = PROJECT_ROOT / "reports"
 _EMAIL_USER = (EMAIL_USER or "").strip()
 _EMAIL_PASSWORD = (EMAIL_PASSWORD or "").strip().replace(" ", "")
 
+# File-extension -> (maintype, subtype) used when attaching files, so
+# the PDF and HTML reports each get sent with a correct MIME type
+# instead of both being forced to application/pdf.
+_ATTACHMENT_MIME_TYPES = {
+    ".pdf": ("application", "pdf"),
+    ".html": ("text", "html"),
+    ".htm": ("text", "html"),
+}
+
 
 # ==========================================
 # SEND EMAIL FUNCTION
 # ==========================================
 
-def send_report(subject, body, html_body=None, attachment_path=None):
+def send_report(subject, body, html_body=None, attachment_paths=None):
     """
     Send an email to all configured recipients.
 
@@ -68,8 +77,11 @@ def send_report(subject, body, html_body=None, attachment_path=None):
         HTML version of the email body. If provided, the email is
         sent as multipart/alternative with both plain text and HTML.
 
-    attachment_path : str or Path, optional
-        Path to the file to attach.
+    attachment_paths : str, Path, or iterable of str/Path, optional
+        One file, or a list of files (e.g. the PDF and HTML reports),
+        to attach. The MIME type of each attachment is inferred from
+        its file extension (.pdf -> application/pdf, .html/.htm ->
+        text/html, anything else -> application/octet-stream).
     """
 
     # ------------------------------------------
@@ -120,26 +132,37 @@ def send_report(subject, body, html_body=None, attachment_path=None):
         message.add_alternative(html_body, subtype="html")
 
     # ------------------------------------------
-    # Add attachment
+    # Add attachment(s)
     # ------------------------------------------
 
-    if attachment_path:
-        attachment_path = Path(attachment_path)
+    if attachment_paths:
+        # Accept either a single path or a list/tuple of paths, so
+        # callers can attach just the PDF, just the HTML, or both.
+        if isinstance(attachment_paths, (str, Path)):
+            attachment_paths = [attachment_paths]
 
-        if not attachment_path.exists():
-            raise FileNotFoundError(
-                f"Attachment not found: {attachment_path}"
+        for attachment_path in attachment_paths:
+            attachment_path = Path(attachment_path)
+
+            if not attachment_path.exists():
+                raise FileNotFoundError(
+                    f"Attachment not found: {attachment_path}"
+                )
+
+            with open(attachment_path, "rb") as file:
+                file_data = file.read()
+
+            maintype, subtype = _ATTACHMENT_MIME_TYPES.get(
+                attachment_path.suffix.lower(),
+                ("application", "octet-stream"),
             )
 
-        with open(attachment_path, "rb") as file:
-            file_data = file.read()
-
-        message.add_attachment(
-            file_data,
-            maintype="application",
-            subtype="pdf",
-            filename=attachment_path.name,
-        )
+            message.add_attachment(
+                file_data,
+                maintype=maintype,
+                subtype=subtype,
+                filename=attachment_path.name,
+            )
 
     # ------------------------------------------
     # Connect to Gmail SMTP
@@ -176,7 +199,25 @@ if __name__ == "__main__":
     today = date.today()
 
     # E:\nepse-market-report\reports\2026-09-02-nepse_summary.pdf
-    attachment_path = REPORTS_DIR / f"{today:%Y-%m-%d}-nepse_summary.pdf"
+    # E:\nepse-market-report\reports\2026-09-02-nepse_summary.html
+    pdf_path = REPORTS_DIR / f"{today:%Y-%m-%d}-nepse_summary.pdf"
+    html_path = REPORTS_DIR / f"{today:%Y-%m-%d}-nepse_summary.html"
+
+    # Attach whichever of the two report files were actually
+    # generated today, rather than failing outright if one of them
+    # (e.g. the PDF) wasn't produced for some reason.
+    attachment_paths = [p for p in (pdf_path, html_path) if p.exists()]
+    missing = [p for p in (pdf_path, html_path) if not p.exists()]
+    if missing:
+        print(
+            "Warning: the following report file(s) were not found and "
+            "will not be attached:\n  " + "\n  ".join(str(p) for p in missing)
+        )
+    if not attachment_paths:
+        raise FileNotFoundError(
+            f"Neither report file was found for {today:%Y-%m-%d} in "
+            f"{REPORTS_DIR}. Run the report generator first."
+        )
 
     display_date = f"{today:%B %d, %Y}"  # e.g. "September 02, 2026"
 
@@ -185,7 +226,7 @@ if __name__ == "__main__":
     plain_body = (
         f"Hi,\n\n"
         f"Please find attached today's NEPSE market summary for "
-        f"{display_date}.\n\n"
+        f"{display_date} (PDF and interactive HTML report).\n\n"
         f"This report includes the day's index movement, top gainers "
         f"and losers, and overall trading volume.\n\n"
         f"Best regards,\n"
@@ -198,7 +239,8 @@ if __name__ == "__main__":
     <p>Hi,</p>
     <p>
       Please find attached today's <strong>NEPSE market summary</strong>
-      for <strong>{display_date}</strong>.
+      for <strong>{display_date}</strong> (PDF and interactive HTML
+      report).
     </p>
     <p>
       This report includes the day's index movement, top gainers and
@@ -222,5 +264,5 @@ if __name__ == "__main__":
         subject=subject,
         body=plain_body,
         html_body=html_body,
-        attachment_path=attachment_path,
+        attachment_paths=attachment_paths,
     )

@@ -76,11 +76,36 @@ if not rows:
 df = pd.DataFrame(rows, columns=headers)
 
 # Market date
-market_date = soup.select_one("p span.text-org")
-df["Market Date"] = (
-    market_date.get_text(" ", strip=True)
-    if market_date else TODAY
-)
+# The page shows this as: <div id="todaysshareprice_data"> ... <h5>As
+# of : <span class="text-org">2026-09-03</span></h5> ... </div>
+# (not inside a <p> as previously assumed), so scope the lookup to
+# that container/tag rather than "p span.text-org".
+market_date_el = soup.select_one("#todaysshareprice_data h5 span.text-org")
+if market_date_el is None:
+    # Fallback in case the wrapping id/tag changes on the site.
+    market_date_el = soup.select_one("h5 span.text-org") or soup.select_one("span.text-org")
+
+market_date_text = market_date_el.get_text(" ", strip=True) if market_date_el else None
+
+# Try to parse the scraped date so we can actually use it (filenames,
+# historical de-dup, Snowflake DATE column) instead of just today's
+# system date -- important when the script runs after the market's
+# last published session (weekends/holidays/late runs).
+MARKET_DATE = TODAY
+if market_date_text:
+    parsed_market_date = pd.to_datetime(market_date_text, errors="coerce")
+    if pd.notna(parsed_market_date):
+        MARKET_DATE = parsed_market_date.date()
+        print(f"Market date (scraped): {MARKET_DATE}")
+    else:
+        print(
+            f"Could not parse scraped market date '{market_date_text}', "
+            f"falling back to today's date: {TODAY}"
+        )
+else:
+    print(f"Market date not found on page, falling back to today's date: {TODAY}")
+
+df["Market Date"] = market_date_text if market_date_text else str(MARKET_DATE)
 
 # Clean column names
 df.columns = df.columns.str.strip().str.replace(r"\s+", " ", regex=True)
@@ -122,25 +147,30 @@ print("\nSector distribution:")
 print(df["sector"].value_counts(dropna=False))
 
 # Save daily stock data
+# Filenames/de-dup use MARKET_DATE (the date scraped from the page)
+# rather than TODAY, so the file always reflects the session the data
+# actually belongs to -- e.g. if the script runs on a day the market
+# was closed, or after hours, and the site is still showing the last
+# published session.
 stock_folder = PROJECT_ROOT / "data" / "raw" / "stock_data"
 stock_folder.mkdir(parents=True, exist_ok=True)
 
-daily_file = stock_folder / f"{TODAY:%Y-%m-%d}-stock_data.csv"
+daily_file = stock_folder / f"{MARKET_DATE:%Y-%m-%d}-stock_data.csv"
 df.to_csv(daily_file, index=False)
 
-# Update historical data without duplicating today's date
+# Update historical data without duplicating the scraped market date
 history_folder = PROJECT_ROOT / "data" / "raw" / "historic_stock_data"
 history_folder.mkdir(parents=True, exist_ok=True)
 
 history_file = history_folder / "historic_stock_data.csv"
 
 today_df = df.copy()
-today_df["Date"] = TODAY
+today_df["Date"] = MARKET_DATE
 
 if history_file.exists():
     old = pd.read_csv(history_file)
     old["Date"] = pd.to_datetime(old["Date"], errors="coerce").dt.date
-    old = old[old["Date"] != TODAY]
+    old = old[old["Date"] != MARKET_DATE]
     historic_df = pd.concat([old, today_df], ignore_index=True)
 else:
     historic_df = today_df
@@ -211,7 +241,7 @@ try:
             # 10.3 PREPARE COPY FOR SNOWFLAKE
             # ------------------------------------------------
             snow_df = df.copy()
-            snow_df["Date"] = TODAY
+            snow_df["Date"] = MARKET_DATE
 
             column_mapping = {
                 "S.No": "SNO", "Symbol": "SYMBOL", "Conf.": "CONF",
