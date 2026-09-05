@@ -200,7 +200,7 @@ jobs:
           echo "Running NEPSE Summary Report / Sector Analysis"
           echo "=========================================="
 
-          python src/analysis/nepse_summary_report_sector_analysis_html_gen__v2.py
+          python src/analysis/nepse_summary_report_sector_analysis_html_gen__v3.py
 
       # ==========================================
       # 12.3.   refresh index.html with new .html file 
