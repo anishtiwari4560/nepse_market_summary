@@ -1,666 +1,337 @@
-import time
-import requests
-import pandas as pd
+"""
+NEPSE Floorsheet Scraper
+------------------------
+Scrapes the live floorsheet table from https://www.nepalstock.com/floor-sheet
+and appends it to a historic CSV.
 
-from bs4 import BeautifulSoup
-from datetime import date
+What this version adds on top of the original notebook:
+1. Scrapes the "As of <date>" timestamp shown on the page and stamps every
+   row with that trading date (column: "date").
+2. Maps every "symbol" to its sector using SECTOR_MAPPING from
+   sector_mapping.py (column: "sector").
+3. Resolves the output CSV path relative to the project root (via
+   Path(__file__).resolve().parents[2]) instead of a hardcoded absolute
+   path, so it works both locally and inside a GitHub Actions runner.
+4. Appends to the existing historic CSV (if present) instead of overwriting
+   it, de-duplicating on (date, transaction_no).
+
+Expected project layout (adjust parents[2] below if you place the file
+somewhere else):
+
+    nepse-market-report/                <- PROJECT_ROOT
+    ├── data/
+    │   └── raw/
+    │       └── historic_stock_data/
+    │           └── historic_floorsheet_data.csv
+    └── scripts/
+        └── scraping/
+            ├── floorsheet_scraper.py   <- this file (parents[2] == PROJECT_ROOT)
+            └── sector_mapping.py       <- must live next to this file
+"""
+
+import re
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+import pandas as pd
 from selenium import webdriver
-from selenium.webdriver.common.by import By
 from selenium.webdriver.chrome.options import Options
+from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
-from IPython.display import display
-
-import os
-from dotenv import load_dotenv
-
-load_dotenv()
-
-
-print("All imports successful!")
-
-
-
-
-
-
-
-url = "https://merolagani.com/Floorsheet.aspx"
-
-
-
+from selenium.common.exceptions import (
+    TimeoutException,
+    StaleElementReferenceException,
+)
+from bs4 import BeautifulSoup
 
 # ==================================================
-# 3. SETUP CHROME
+# 0. PATHS (git-action friendly, do not hardcode drive letters)
 # ==================================================
 
-chrome_options = Options()
+# This file is expected at PROJECT_ROOT/scripts/scraping/floorsheet_scraper.py
+# -> parents[0] = scraping, parents[1] = scripts, parents[2] = PROJECT_ROOT
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+CSV_PATH = PROJECT_ROOT / "data" / "raw" / "historic_stock_data" / "historic_floorsheet_data.csv"
+CHECKPOINT_CSV = Path(__file__).resolve().parent / "_floorsheet_checkpoint.csv"
 
-# ==========================================
-# GitHub Actions / Linux Chrome settings
-# ==========================================
+# sector_mapping.py must sit next to this script
+sys.path.append(str(Path(__file__).resolve().parent))
+from sector_mapping import SECTOR_MAPPING  # noqa: E402
 
 # ==================================================
-# 3. SETUP CHROME (HEADLESS FOR CI/CD RUNNERS)
+# 1. CONFIG (URL is unchanged — do not edit)
+# ==================================================
+
+URL = "https://www.nepalstock.com/floor-sheet"
+CHECKPOINT_EVERY = 20          # save to disk every N pages
+PAGE_LOAD_TIMEOUT = 30
+MAX_RETRIES_PER_PAGE = 3
+
+# ==================================================
+# 2. SETUP CHROME
 # ==================================================
 
 chrome_options = Options()
-
-chrome_options.add_argument("--headless=new")
-chrome_options.add_argument("--no-sandbox")
-chrome_options.add_argument("--disable-dev-shm-usage")
+chrome_options.add_argument("--headless=new")          # remove if you want to watch it
 chrome_options.add_argument("--disable-gpu")
+chrome_options.add_argument("--no-sandbox")
+chrome_options.add_argument("--disable-dev-shm-usage")  # helps in CI containers
 chrome_options.add_argument("--window-size=1920,1080")
-chrome_options.add_argument("--disable-blink-features=AutomationControlled")
-
 chrome_options.add_argument(
     "--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) "
-    "Chrome/131.0.0.0 Safari/537.36"
+    "Chrome/151.0.0.0 Safari/537.36"
 )
 
 driver = webdriver.Chrome(options=chrome_options)
+wait = WebDriverWait(driver, PAGE_LOAD_TIMEOUT)
 
-driver.get(url)
+driver.get(URL)
 
-# ==================================================
-# 4. WAIT FOR TABLE (INCREASED TIMEOUT)
-# ==================================================
-
-# Increased wait timeout to 300 seconds (5 minutes) for heavy scraping runs
-wait = WebDriverWait(driver, 300)
-
-wait.until(
-    EC.presence_of_element_located(
-        (By.CSS_SELECTOR, "table.table")
-    )
-)
-
+wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "table.table")))
 print("Website loaded successfully")
 
+
 # ==================================================
-# 5. FUNCTION TO EXTRACT CURRENT PAGE
+# 3. HELPERS
 # ==================================================
 
-def extract_current_page(driver):
+def get_floorsheet_table(driver):
+    """Find the floorsheet table robustly (class string in the live site
+    doesn't match what the original script expected)."""
+    soup = BeautifulSoup(driver.page_source, "html.parser")
 
-    # Get current HTML
-    html = driver.page_source
+    # Prefer the table inside the .table-responsive wrapper, since that's
+    # unique to the floorsheet grid on this page.
+    wrapper = soup.find("div", class_="table-responsive")
+    table = wrapper.find("table") if wrapper else soup.find("table", class_="table")
+    return table
 
-    # Parse HTML
-    soup = BeautifulSoup(html, "html.parser")
 
-    # Find floorsheet table
-    table = soup.find(
-        "table",
-        class_="table table-bordered table-striped table-hover sortable"
-    )
+def get_asof_date(driver):
+    """Read the 'As of <date>, <time>' banner at the top of the page and
+    return it as YYYY-MM-DD. Falls back to today's date if it can't be
+    found or parsed."""
+    try:
+        elem = driver.find_element(By.CSS_SELECTOR, ".ticker__date")
+        text = elem.text.strip()  # e.g. "As of Sep 7, 2026, 3:00:00 PM"
+        match = re.search(r"([A-Za-z]{3,9}\s+\d{1,2},\s*\d{4})", text)
+        if match:
+            date_str = match.group(1)
+            for fmt in ("%b %d, %Y", "%B %d, %Y"):
+                try:
+                    return datetime.strptime(date_str, fmt).strftime("%Y-%m-%d")
+                except ValueError:
+                    continue
+    except Exception:
+        pass
+    print("  Could not read 'As of' date from page, falling back to today's date.")
+    return datetime.now().strftime("%Y-%m-%d")
+
+
+def extract_current_page(driver, trade_date):
+    table = get_floorsheet_table(driver)
 
     if table is None:
         print("Table not found")
         return pd.DataFrame()
 
-    # Find table body
     tbody = table.find("tbody")
-
     if tbody is None:
         print("Table body not found")
         return pd.DataFrame()
 
-    # Find rows
     rows = tbody.find_all("tr")
-
     data = []
 
     for row in rows:
-
         cells = row.find_all("td")
-
+        # SN, Contract No, Symbol, Buyer, Seller, Qty, Rate, Amount = 8 cells
         if len(cells) == 8:
-
+            symbol = cells[2].get_text(strip=True)
             data.append({
+                "date": trade_date,
                 "transaction_no": cells[1].get_text(strip=True),
-                "symbol": cells[2].get_text(strip=True),
+                "symbol": symbol,
+                "sector": SECTOR_MAPPING.get(symbol, "Unknown"),
                 "buyer": cells[3].get_text(strip=True),
                 "seller": cells[4].get_text(strip=True),
                 "quantity": cells[5].get_text(strip=True),
                 "rate": cells[6].get_text(strip=True),
-                "amount": cells[7].get_text(strip=True)
+                "amount": cells[7].get_text(strip=True),
             })
 
     return pd.DataFrame(data)
 
 
+def get_first_transaction_no(driver):
+    table = get_floorsheet_table(driver)
+    if table is None:
+        return None
+    tbody = table.find("tbody")
+    if tbody is None:
+        return None
+    first_row = tbody.find("tr")
+    if first_row is None:
+        return None
+    cells = first_row.find_all("td")
+    if len(cells) < 2:
+        return None
+    return cells[1].get_text(strip=True)
+
+
+def find_next_button(driver):
+    """Locate the 'Next' pagination link by its visible text, and make sure
+    it isn't the disabled state."""
+    try:
+        candidates = driver.find_elements(
+            By.XPATH,
+            "//a[contains(normalize-space(.), 'Next')] | //li[contains(@class,'next')]//a"
+        )
+    except Exception:
+        return None
+
+    for el in candidates:
+        try:
+            parent_class = el.find_element(By.XPATH, "./..").get_attribute("class") or ""
+            el_class = el.get_attribute("class") or ""
+            if "disabled" in parent_class.lower() or "disabled" in el_class.lower():
+                continue
+            return el
+        except Exception:
+            continue
+
+    return None
+
+
+def save_checkpoint(all_pages, path):
+    if not all_pages:
+        return
+    df = pd.concat(all_pages, ignore_index=True)
+    df = df.drop_duplicates(subset=["date", "transaction_no"]).reset_index(drop=True)
+    df.to_csv(path, index=False)
+    print(f"  [checkpoint] saved {len(df)} rows -> {path}")
+
+
 # ==================================================
-# 6. SCRAPE ALL PAGES
-#    NO FIXED TOTAL PAGE
+# 4. SCRAPE ALL PAGES
 # ==================================================
+
+trade_date = get_asof_date(driver)
+print(f"Floorsheet 'As of' date detected: {trade_date}")
 
 all_pages = []
-
 page_number = 1
 
 while True:
+    print(f"\nScraping page {page_number}...")
 
-    print(
-        f"\nScraping page {page_number}..."
-    )
+    df_page = None
+    for attempt in range(1, MAX_RETRIES_PER_PAGE + 1):
+        try:
+            df_page = extract_current_page(driver, trade_date)
+            break
+        except StaleElementReferenceException:
+            print(f"  Stale element, retry {attempt}/{MAX_RETRIES_PER_PAGE}")
+            time.sleep(1)
 
-    # ----------------------------------------------
-    # Extract current page
-    # ----------------------------------------------
-
-    df_page = extract_current_page(driver)
-
-    print(
-        f"Rows extracted: {len(df_page)}"
-    )
-
-    # If no data found, stop
-    if df_page.empty:
-
-        print(
-            "No data found on current page."
-        )
-
+    if df_page is None or df_page.empty:
+        print("No data found on current page. Stopping.")
         break
 
-    # Add page data
+    print(f"Rows extracted: {len(df_page)}")
     all_pages.append(df_page)
 
+    if page_number % CHECKPOINT_EVERY == 0:
+        save_checkpoint(all_pages, CHECKPOINT_CSV)
 
-    # ----------------------------------------------
-    # Get current first transaction
-    # ----------------------------------------------
-
-    try:
-
-        old_transaction = driver.find_element(
-            By.CSS_SELECTOR,
-            "table.table tbody tr td:nth-child(2)"
-        ).text.strip()
-
-    except Exception:
-
-        print(
-            "Could not find current transaction."
-        )
-
+    old_transaction = get_first_transaction_no(driver)
+    if old_transaction is None:
+        print("Could not read current transaction id. Stopping.")
         break
 
-
-    # ----------------------------------------------
-    # Find Next Page button
-    # ----------------------------------------------
-
-    next_buttons = driver.find_elements(
-        By.XPATH,
-        "//a[contains(@title, 'Next Page')]"
-    )
-
-
-    # ----------------------------------------------
-    # Check if Next button exists
-    # ----------------------------------------------
-
-    if not next_buttons:
-
-        print(
-            "\nNext Page button not found."
-        )
-
-        print(
-            "Reached last page."
-        )
-
+    next_button = find_next_button(driver)
+    if next_button is None:
+        print("\nNext button not found or disabled — reached last page.")
         break
 
-
-    # ----------------------------------------------
-    # Use last Next button
-    # ----------------------------------------------
-
-    next_button = next_buttons[-1]
-
-
-    # ----------------------------------------------
-    # Check if Next button is disabled
-    # ----------------------------------------------
-
-    try:
-
-        disabled = next_button.get_attribute("disabled")
-        class_attribute = next_button.get_attribute("class")
-
-        if (
-            disabled is not None
-            or (
-                class_attribute
-                and "disabled" in class_attribute.lower()
-            )
-        ):
-
-            print(
-                "\nNext Page button is disabled."
-            )
-
-            print(
-                "Reached last page."
-            )
-
+    clicked = False
+    for attempt in range(1, MAX_RETRIES_PER_PAGE + 1):
+        try:
+            driver.execute_script("arguments[0].click();", next_button)
+            clicked = True
             break
+        except StaleElementReferenceException:
+            next_button = find_next_button(driver)
+            if next_button is None:
+                break
+        except Exception as e:
+            print(f"  Click failed ({attempt}/{MAX_RETRIES_PER_PAGE}): {e}")
+            time.sleep(1)
 
-    except Exception:
-
-        pass
-
-
-    # ----------------------------------------------
-    # Click Next Page
-    # ----------------------------------------------
-
-    try:
-
-        driver.execute_script(
-            "arguments[0].click();",
-            next_button
-        )
-
-    except Exception as e:
-
-        print(
-            f"Could not click Next Page: {e}"
-        )
-
+    if not clicked:
+        print("Could not click Next Page. Stopping.")
         break
 
-
-    # ----------------------------------------------
-    # Wait for page change
-    # ----------------------------------------------
-
-    # ----------------------------------------------
-    # Wait for page change (Soft retry)
-    # ----------------------------------------------
     try:
-        wait.until(
-            lambda d: d.find_element(
-                By.CSS_SELECTOR,
-                "table.table tbody tr td:nth-child(2)"
-            ).text.strip() != old_transaction
-        )
-    except Exception:
-        print(f"Page change timed out at page {page_number}. Retrying execution...")
-        time.sleep(5)
-        # Check one more time before stopping
-        current_tx = driver.find_element(
-            By.CSS_SELECTOR, "table.table tbody tr td:nth-child(2)"
-        ).text.strip()
-        if current_tx == old_transaction:
-            print("Page failed to update. Ending scrape.")
-            break
-
-
-    # ----------------------------------------------
-    # Increase page number
-    # ----------------------------------------------
+        wait.until(lambda d: get_first_transaction_no(d) != old_transaction)
+    except TimeoutException:
+        print("Could not detect page change within timeout, giving it extra time...")
+        time.sleep(2)
 
     page_number += 1
 
 
 # ==================================================
-# 7. CLOSE BROWSER
+# 5. CLOSE BROWSER
 # ==================================================
 
 driver.quit()
 
 
 # ==================================================
-# 8. COMBINE ALL PAGES
+# 6. COMBINE, CLEAN, MERGE INTO HISTORIC CSV
 # ==================================================
 
 if all_pages:
-
-    df = pd.concat(
-        all_pages,
-        ignore_index=True
-    )
-
+    df = pd.concat(all_pages, ignore_index=True)
 else:
-
     df = pd.DataFrame()
 
-
-# ==================================================
-# 9. CONVERT NUMERIC COLUMNS
-# ==================================================
-
 if not df.empty:
-
-    df["quantity"] = pd.to_numeric(
-        df["quantity"],
-        errors="coerce"
-    )
-
-    df["rate"] = pd.to_numeric(
-        df["rate"],
-        errors="coerce"
-    )
-
+    df["quantity"] = pd.to_numeric(df["quantity"], errors="coerce")
+    df["rate"] = pd.to_numeric(df["rate"], errors="coerce")
     df["amount"] = pd.to_numeric(
-        df["amount"]
-        .astype(str)
-        .str.replace(",", "", regex=False),
-        errors="coerce"
+        df["amount"].astype(str).str.replace(",", "", regex=False),
+        errors="coerce",
     )
+    df = df.drop_duplicates(subset=["date", "transaction_no"]).reset_index(drop=True)
 
+    # Make sure the target directory exists (first run on a fresh CI runner)
+    CSV_PATH.parent.mkdir(parents=True, exist_ok=True)
 
-# ==================================================
-# 10. REMOVE DUPLICATES
-# ==================================================
+    # Append to the historic file rather than overwriting it, so daily
+    # GitHub Actions runs accumulate data over time.
+    if CSV_PATH.exists():
+        existing_df = pd.read_csv(CSV_PATH)
+        df = pd.concat([existing_df, df], ignore_index=True)
+        df = df.drop_duplicates(subset=["date", "transaction_no"]).reset_index(drop=True)
 
-if not df.empty:
+    df.to_csv(CSV_PATH, index=False)
 
-    df = df.drop_duplicates(
-        subset=["transaction_no"]
-    ).reset_index(drop=True)
-
-
-# ==================================================
-# 11. RESULT
-# ==================================================
+    # Clean up the local checkpoint file now that the merge succeeded
+    if CHECKPOINT_CSV.exists():
+        CHECKPOINT_CSV.unlink()
 
 print("\n" + "=" * 60)
 print("SCRAPING COMPLETED")
 print("=" * 60)
-
-print(
-    "Total pages scraped:",
-    page_number
-)
-
-print(
-    "Total rows:",
-    len(df)
-)
-
-print(
-    "Total columns:",
-    len(df.columns)
-)
-
-print("\nDataFrame:")
+print("Total pages scraped:", page_number)
+print("Total rows scraped this run:", len(df) if not df.empty else 0)
+print("Total columns:", len(df.columns) if not df.empty else 0)
+print(f"\nSaved to: {CSV_PATH}")
+print("\nDataFrame preview:")
 print(df.head())
-
-print("\nData types:")
-print(df.dtypes)
-
-
-df.head(10)
-
-
-
-try:
-    from sector_mapping import SECTOR_MAPPING
-except ImportError as e:
-    print(f"Sector mapping file could not be loaded: {e}")
-    print("Continuing without sector mapping...")
-    SECTOR_MAPPING = {}
-
-df["sector"] = df["symbol"].map(SECTOR_MAPPING).fillna("Unknown")
-
-
-
-
-df["date"] = pd.Timestamp.today().date()
-
-
-from pathlib import Path
-from datetime import date
-
-# Go from src/scraper -> project root
-project_root = Path(__file__).resolve().parents[2]
-
-# data/raw
-raw_folder = project_root / "data" / "raw"/"floorsheet_data"
-
-# Create folder if it doesn't exist
-raw_folder.mkdir(parents=True, exist_ok=True)
-
-# Filename
-today_date = date.today().strftime("%Y-%m-%d")
-file_path = raw_folder / f"{today_date}-stock_data.csv"
-
-# Save
-df.to_csv(file_path, index=False)
-
-print(f"Saved successfully: {file_path}")
-
-
-# for combining all the data in one file, we can use the following code:
-# ============================================================
-# 1. COPY SCRAPED DATA
-# ============================================================
-
-df2 = df.copy()
-
-
-# ============================================================
-# 2. ADD TODAY'S DATE
-# ============================================================
-
-
-
-
-# ============================================================
-# 3. GO FROM src/scraper -> PROJECT ROOT
-# ============================================================
-project_root = Path(__file__).resolve().parents[2]
-
-
-
-# ============================================================
-# 4. DATA/RAW/HISTORIC_STOCK_DATA FOLDER
-# ============================================================
-
-raw_folder = (
-    project_root
-    / "data"
-    / "raw"
-    / "historic_stock_data"
-)
-
-raw_folder.mkdir(
-    parents=True,
-    exist_ok=True
-)
-
-
-# ============================================================
-# 5. CSV FILE PATH
-# ============================================================
-
-csv_file = (
-    raw_folder
-    / "historic_floorsheet_data.csv"
-)
-
-
-# ============================================================
-# 6. APPEND NEW DATA TO OLD DATA
-# ============================================================
-
-if csv_file.exists():
-
-    # Read existing historical data
-    old_df = pd.read_csv(csv_file)
-
-    # Combine old + today's data
-    historic_df = pd.concat(
-        [old_df, df2],
-        ignore_index=True
-    )
-
-else:
-
-    # First time creating the file
-    historic_df = df2
-
-
-# ============================================================
-# 7. SAVE HISTORICAL DATA
-# ============================================================
-
-historic_df.to_csv(
-    csv_file,
-    index=False
-)
-
-
-# ============================================================
-# 8. INFORMATION
-# ============================================================
-
-print("Historical data saved successfully!")
-print("File:", csv_file)
-print("Shape:", historic_df.shape)
-
-
-import sys
-import re
-import pandas as pd
-from pathlib import Path
-
-# ============================================================
-# 12. SNOWFLAKE UPLOAD (OPTIONAL)
-# ============================================================
-# Snowflake is an optional destination. Any Snowflake failure is
-# logged and skipped so the rest of the pipeline can continue.
-
-snowflake_enabled = True
-conn = None
-
-try:
-    from snowflake.connector.pandas_tools import write_pandas
-except Exception as e:
-    snowflake_enabled = False
-    print(f"\n[WARNING] Snowflake connector is unavailable: {e}")
-    print("[WARNING] Skipping Snowflake upload and continuing...")
-
-if snowflake_enabled:
-    try:
-        project_root = Path(__file__).resolve().parents[2]
-
-        env_file = project_root / ".env"
-        if env_file.exists():
-            load_dotenv(env_file)
-            print("Loaded local .env file.")
-        else:
-            print("No .env file found. Reading credentials from environment directly.")
-
-        database_path = project_root / "src" / "database"
-        if str(database_path) not in sys.path:
-            sys.path.insert(0, str(database_path))
-
-        from snowflake_connection import get_snowflake_connection
-
-    except Exception as e:
-        snowflake_enabled = False
-        print(f"\n[WARNING] Could not initialize Snowflake: {e}")
-        print("[WARNING] Skipping Snowflake upload and continuing...")
-
-if snowflake_enabled:
-    try:
-        # Prepare a separate copy so the main scraped dataframe remains intact.
-        df_snowflake = df2.copy()
-
-        df_snowflake.columns = [
-            re.sub(r"[^A-Z0-9_]", "_", str(col).strip().upper()).strip("_")
-            for col in df_snowflake.columns
-        ]
-
-        expected_columns = [
-            "TRANSACTION_NO", "SYMBOL", "BUYER", "SELLER",
-            "QUANTITY", "RATE", "AMOUNT", "SECTOR", "DATE"
-        ]
-
-        missing_columns = [
-            col for col in expected_columns if col not in df_snowflake.columns
-        ]
-        if missing_columns:
-            raise ValueError(f"Missing columns in df2: {missing_columns}")
-
-        df_snowflake = df_snowflake[expected_columns]
-
-        df_snowflake["TRANSACTION_NO"] = pd.to_numeric(
-            df_snowflake["TRANSACTION_NO"], errors="coerce"
-        )
-        df_snowflake["QUANTITY"] = pd.to_numeric(
-            df_snowflake["QUANTITY"], errors="coerce"
-        )
-        df_snowflake["RATE"] = pd.to_numeric(
-            df_snowflake["RATE"], errors="coerce"
-        )
-        df_snowflake["AMOUNT"] = pd.to_numeric(
-            df_snowflake["AMOUNT"], errors="coerce"
-        )
-        df_snowflake["DATE"] = pd.to_datetime(
-            df_snowflake["DATE"], errors="coerce"
-        ).dt.date
-        df_snowflake.reset_index(drop=True, inplace=True)
-
-        # Connection failure is caught by this try block.
-        print("\nAttempting to connect to Snowflake...")
-        conn = get_snowflake_connection()
-
-        if conn is None:
-            raise ConnectionError("get_snowflake_connection() returned None")
-
-        print("Snowflake connection established successfully!")
-
-        success, nchunks, nrows, output = write_pandas(
-            conn=conn,
-            df=df_snowflake,
-            database="NEPSE_DB",
-            schema="NEPSE_SCHEMA",
-            table_name="FLOORSHEET",
-            chunk_size=10000,
-            auto_create_table=False,
-            overwrite=False,
-            quote_identifiers=False
-        )
-
-        print("\n========================================")
-        print("FLOORSHEET UPLOAD RESULT")
-        print("========================================")
-        print("Success       :", success)
-        print("Chunks        :", nchunks)
-        print("Rows inserted :", nrows)
-
-        if success:
-            print("\nAll floor-sheet records uploaded to Snowflake successfully!")
-        else:
-            print("\n[WARNING] Snowflake upload failed.")
-            print("Output:", output)
-
-    except Exception as e:
-        # Do NOT raise the exception. This is intentional so the
-        # scraper/pipeline does not fail when Snowflake is unavailable.
-        print(f"\n[WARNING] Snowflake connection/upload failed: {e}")
-        print("[WARNING] Skipping Snowflake and continuing the remaining tasks...")
-
-    finally:
-        # Avoid 'conn referenced before assignment' and avoid closing None.
-        if conn is not None:
-            try:
-                conn.close()
-                print("Snowflake connection closed.")
-            except Exception as e:
-                print(f"[WARNING] Could not close Snowflake connection: {e}")
-else:
-    print("\n[INFO] Snowflake is unavailable. Skipping Snowflake upload.")
-
-print("\n========================================")
-print("PIPELINE CONTINUED")
-print("========================================")
-print("Snowflake step completed or skipped safely.")

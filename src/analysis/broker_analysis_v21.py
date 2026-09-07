@@ -84,7 +84,7 @@ def clean_floorsheet(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
       - Coerce numeric fields (quantity, rate, amount)
       - Coerce date field to datetime
       - Re-derive missing rate/amount where possible
-      - Drop rows that fail critical validation, reporting how many were removed
+      - Flag (not drop) rows that fail critical validation via an "is_valid_row" column
 
     Returns
     -------
@@ -125,32 +125,48 @@ def clean_floorsheet(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     if "Date" in clean.columns:
         clean = clean.drop(columns=["Date"])
 
-    # ---- critical validation --------------------------------------------------------
+    # ---- critical validation (flag only — no rows are dropped) ----------------------
     before_drop = len(clean)
     valid_mask = clean[CRITICAL_COLS].notna().all(axis=1) & (clean["quantity"] > 0)
-    removed = clean.loc[~valid_mask]
-    clean = clean.loc[valid_mask].reset_index(drop=True)
+    clean["is_valid_row"] = valid_mask
 
-    report["rows_removed_invalid"] = int(before_drop - len(clean))
+    report["rows_removed_invalid"] = 0
+    report["rows_flagged_invalid"] = int((~valid_mask).sum())
     report["rows_removed_reasons"] = {
-        "missing_critical_field": int(removed[CRITICAL_COLS].isna().any(axis=1).sum()),
-        "non_positive_quantity": int((removed["quantity"] <= 0).sum()) if len(removed) else 0,
+        "missing_critical_field": int(clean.loc[~valid_mask, CRITICAL_COLS].isna().any(axis=1).sum()),
+        "non_positive_quantity": int((clean["quantity"] <= 0).sum()),
     }
     report["output_rows"] = len(clean)
+    assert report["output_rows"] == before_drop, "row count changed unexpectedly"
 
     # ---- dtype cleanup ---------------------------------------------------------------
-    clean["transaction_no"] = clean["transaction_no"].astype("int64")
-    clean["buyer"] = clean["buyer"].astype("int64")
-    clean["seller"] = clean["seller"].astype("int64")
+    # Nullable Int64 (capital I) instead of int64: plain int64 cannot hold NaN, and
+    # since invalid rows are no longer dropped, transaction_no/buyer/seller can be NaN.
+    clean["transaction_no"] = clean["transaction_no"].astype("Int64")
+    clean["buyer"] = clean["buyer"].astype("Int64")
+    clean["seller"] = clean["seller"].astype("Int64")
 
     return clean, report
 
 
-clean_floorsheet_full, cleaning_report = clean_floorsheet(floorsheet)
+clean_floorsheet_full_all_rows, cleaning_report = clean_floorsheet(floorsheet)
 
 print("Cleaning report:")
 for k, v in cleaning_report.items():
     print(f"  {k}: {v}")
+
+# Rows that fail critical validation (missing transaction_no/symbol/buyer/seller/date,
+# or non-positive quantity) are kept in clean_floorsheet_full_all_rows for inspection —
+# nothing is silently dropped. Export them for review, e.g.:
+#   clean_floorsheet_full_all_rows.loc[~clean_floorsheet_full_all_rows["is_valid_row"]].to_csv(...)
+#
+# But every downstream calculation in this file (broker sums, matrices, etc.) still
+# needs to run on VALID rows only, or invalid/missing data would silently pollute the
+# aggregated figures. So the rest of the pipeline below uses this filtered view, under
+# the same variable name it always used.
+clean_floorsheet_full = clean_floorsheet_full_all_rows.loc[
+    clean_floorsheet_full_all_rows["is_valid_row"]
+].reset_index(drop=True)
 
 
 # ## 4. Identify the Latest Available Trading Date
