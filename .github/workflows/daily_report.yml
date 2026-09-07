@@ -126,17 +126,7 @@ jobs:
           PY
 
 
-      # ==========================================
-      # 8. RUN FLOORSHEET SCRAPER
-      # ==========================================
-      - name: Run floorsheet scraper
-        run: |
 
-          echo "=========================================="
-          echo "Running Floorsheet Scraper"
-          echo "=========================================="
-
-          python src/scraper/floorsheet_scrapping.py
 
 
       # ==========================================
