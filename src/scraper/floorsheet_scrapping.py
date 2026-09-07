@@ -399,134 +399,17 @@ print(df.dtypes)
 df.head(10)
 
 
-# Sector-wise script lists
-Bank = ["NABIL", "NIMB", "SCB", "HBL", "SBI", "EBL", "NICA", "MBL", "LSL", "KBL",
-        "SBL", "SANIMA", "NMB", "PRVU", "GBIME", "CZBIL", "PCBL", "ADBL", "NBL"]
 
-manufacturing = ["BNL", "NLO", "BNT", "UNL", "HDL", "SHIVM", "GCIL", "SONA",
-                 "SARBTM", "OMPL", "SAGAR", "SAIL", "SYPNL", "RSML", "PCIL", "SOPL", "ECL"]
+try:
+    from sector_mapping import SECTOR_MAPPING
+except ImportError as e:
+    print(f"Sector mapping file could not be loaded: {e}")
+    print("Continuing without sector mapping...")
+    SECTOR_MAPPING = {}
 
-hotel_and_tourism = ["SHL", "TRH", "OHL", "CGH", "KDL", "CITY", "BANDIPUR", "HFIN"]
+df["sector"] = df["symbol"].map(SECTOR_MAPPING).fillna("Unknown")
 
-other = ["NTC", "NRIC", "NRM", "MKCL", "NWCL", "HRL", "PURE", "TTL"]
 
-hydropower = [
-    "NHPC", "BPCL", "CHCL", "AHPC", "SHPC", "RIDI", "BARUN", "API",
-    "NGPL", "KKHC", "DHPL", "AKPL", "SPDL", "UMHL", "CHL", "HPPL",
-    "NHDL", "RADHI", "PMHPL", "KPCL", "AKJCL", "JOSHI", "UPPER", "GHL",
-    "UPCL", "MHNL", "PPCL", "HURJA", "UNHPL", "RHPL", "SJCL", "HDHPC",
-    "LEC", "SSHL", "MEN", "UMRH", "GLH", "SHEL", "RURU", "MKJC",
-    "SAHAS", "TPC", "SPC", "NYADI", "MBJC", "BNHC", "GVL", "BHL",
-    "RFPL", "DORDI", "BHDC", "HHL", "UHEWA", "SGHC", "MHL", "USHEC",
-    "RHGCL", "SPHL", "PPL", "SIKLES", "EHPL", "PHCL", "BHPL", "SMHL",
-    "SPL", "SMH", "MKHC", "AHL", "TAMOR", "MHCL", "SMJC", "MAKAR",
-    "MKHL", "DOLTI", "BEDC", "MCHL", "IHL", "MEL", "RAWA", "USHL",
-    "TSHL", "KBSH", "MEHL", "ULHC", "MANDU", "BGWT", "MSHL", "MMKJL",
-    "TVCL", "VLUCL", "CKHL", "SANVI", "BHCL", "HIMSTAR", "MABEL", "DHEL",
-    "BUNGAL", "SOHL", "BJHL", "SKHL", "RLEL", "SKHEL", "SIPD", "KHPL",
-    "APHL", "YMHL", "TPKHL", "SNORL", "SGHL", "KAHL", "MEPDL"
-]
-
-trading = ["STC", "BBC"]
-
-non_life_insurance = [
-    "NICL", "RBCL", "HEI", "UAIL", "SPIL", "NIL", "PRIN",
-    "SALICO", "IGI", "SICL", "NLG", "SGIC", "NMIC"
-]
-
-development_bank = [
-    "NABBC", "EDBL", "LBBL", "MDB", "MLBL", "GBBL", "JBBL", "CORBL",
-    "KSBBL", "SADBL", "SHINE", "MNBBL", "SINDU", "GRDBL", "SAPDBL", "SABBL"
-]
-
-finance = [
-    "NFS", "GUFL", "BFC", "GFCL", "SIFC", "CFCL", "JFL",
-    "GMFIL", "ICFC", "PROFL", "MPFL", "MFIL", "RLFL"
-]
-
-microfinance = [
-    "NUBL", "CBBL", "DDBL", "SWBBL", "NMLBBL", "FMDBL", "SLBBL", "SKBBL",
-    "GBLBS", "KMCDB", "MLBBL", "LLBS", "VLBS", "HLBSL", "MATRI", "JSLBB",
-    "NMBMF", "GILB", "SWMF", "MERO", "NMFBS", "RSDC", "FOWAD", "SMATA",
-    "MSLB", "SMB", "USLB", "WNLB", "NADEP", "ACLBSL", "SLBSL", "ALBSL",
-    "GMFBS", "GLBSL", "SMFBS", "ILBS", "NICLBSL", "SMPDA", "MLBSL", "JBLB",
-    "MLBS", "NESDO", "ULBSL", "CYCL", "AVYAN", "DLBS", "SHLB", "UNLB",
-    "ANLB", "SWASTIK"
-]
-
-life_insurance = [
-    "NLICL", "NLIC", "LICN", "ALICL", "HLI", "SJLIC", "PMLI",
-    "SRLI", "ILI", "RNLI", "SNLI", "CLI", "GMLI", "CREST"
-]
-
-investment = [
-    "CIT", "HIDCL", "NRN", "NIFRA", "CHDC", "ENL", "HATHY"
-]
-mutual_fund = [
-    "SEF", "NBF2", "SIGS2", "NICBF", "NMB50", "SFMF", "LUK", "SLCF",
-    "KEF", "SBCF", "PSF", "NIBSF2", "NICSF", "RMF1", "MMF1", "NBF3",
-    "NICFC", "KDBY", "GIBF1", "NSIF2", "NIBLGF", "SAGF", "SFEF", "PRSF",
-    "RMF2", "SIGS3", "C30MF", "LVF2", "H8020", "NICGF2", "KSY", "NIBLSTF",
-    "MNMF1", "GSY", "NMBHF2", "MBLEF", "RSY", "GBIMESY2", "HLICF", "RBBF40",
-    "CSY", "NSY", "SEF2", "SAEF2", "LSH12", "RSY2"
-]
-
-preference_share = [
-    "NABILPNP",
-    "KSBBLPNP",
-    "SBLPNP",
-    "NMBPNP",
-    "SANIMAPNP",
-    "MBLPNP"
-]
-
-# Create sector mapping
-sector_mapping = {}
-
-for script in Bank:
-    sector_mapping[script] = "Banking"
-
-for script in manufacturing:
-    sector_mapping[script] = "Manufacturing"
-
-for script in hotel_and_tourism:
-    sector_mapping[script] = "Hotel and Tourism"
-
-for script in other:
-    sector_mapping[script] = "Other"
-
-for script in hydropower:
-    sector_mapping[script] = "Hydropower"
-
-for script in trading:
-    sector_mapping[script] = "Trading"
-
-for script in non_life_insurance:
-    sector_mapping[script] = "Non-Life Insurance"
-
-for script in development_bank:
-    sector_mapping[script] = "Development Bank"
-
-for script in finance:
-    sector_mapping[script] = "Finance"
-
-for script in microfinance:
-    sector_mapping[script] = "Microfinance"
-
-for script in life_insurance:
-    sector_mapping[script] = "Life Insurance"
-
-for script in investment:
-    sector_mapping[script] = "Investment"
-
-for script in mutual_fund:
-    sector_mapping[script] = "Mutual Fund"
-
-for script in preference_share:
-    sector_mapping[script] = "Preference Share"
-
-# Create sector column
-df["sector"] = df["symbol"].map(sector_mapping)
 
 
 df["date"] = pd.Timestamp.today().date()

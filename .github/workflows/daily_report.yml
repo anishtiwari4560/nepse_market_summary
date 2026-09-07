@@ -193,7 +193,7 @@ jobs:
           python src/analysis/nepse_summary_report_sector_analysis_html_gen__v7.py
 
       # ==========================================
-      # 12.1. RUN SECTOR ANALYSIS REPORT (builds the html)
+      # 12.2. RUN SECTOR ANALYSIS REPORT (builds the html)
       # ==========================================
       - name: Run sector analysis report
         run: |
@@ -218,17 +218,7 @@ jobs:
 
 
 
-      # ==========================================
-      # 13. SEND EMAIL REPORT
-      # ==========================================
-      - name: Send email report
-        run: |
 
-          echo "=========================================="
-          echo "Sending NEPSE Report Email"
-          echo "=========================================="
-
-          python src/email/email_sender.py
 
 
       # ==========================================

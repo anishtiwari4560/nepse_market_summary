@@ -57,27 +57,15 @@ CRITICAL_COLS = ["transaction_no", "symbol", "buyer", "seller", "quantity", "dat
 
 # In[2]:
 
-floorsheet_path = Path(
-    r"E:\nepse-market-report\data\raw\historic_stock_data\historic_floorsheet_data.csv"
-)
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
-floorsheet = pd.read_csv(floorsheet_path, low_memory=False)
+CSV_PATH = PROJECT_ROOT / "data" / "raw" / "historic_stocK_data" / "historic_floorsheet_data.csv"
+
+floorsheet = pd.read_csv(CSV_PATH, low_memory=False)
 
 print("Raw shape:", floorsheet.shape)
 print("\nColumns:", floorsheet.columns.tolist())
 floorsheet.head()
-
-
-# In[3]:
-
-scraper_path = Path(r"E:\nepse-market-report\src\scraper")
-
-if str(scraper_path) not in sys.path:
-    sys.path.append(str(scraper_path))
-
-from sector_mapping import SECTOR_MAPPING
-
-print("Total mapped symbols:", len(SECTOR_MAPPING))
 
 
 # ## 3. Cleaning & Validation
@@ -86,7 +74,7 @@ print("Total mapped symbols:", len(SECTOR_MAPPING))
 
 # In[4]:
 
-def clean_floorsheet(df: pd.DataFrame, sector_mapping: dict | None = None) -> tuple[pd.DataFrame, dict]:
+def clean_floorsheet(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     """
     Clean and validate the raw floorsheet.
 
@@ -96,7 +84,6 @@ def clean_floorsheet(df: pd.DataFrame, sector_mapping: dict | None = None) -> tu
       - Coerce numeric fields (quantity, rate, amount)
       - Coerce date field to datetime
       - Re-derive missing rate/amount where possible
-      - Re-map sector from `sector_mapping` if provided (keeps sector consistent/up to date)
       - Drop rows that fail critical validation, reporting how many were removed
 
     Returns
@@ -112,9 +99,7 @@ def clean_floorsheet(df: pd.DataFrame, sector_mapping: dict | None = None) -> tu
     clean["seller"] = pd.to_numeric(clean["seller"], errors="coerce")
     clean["transaction_no"] = pd.to_numeric(clean["transaction_no"], errors="coerce")
 
-    # ---- re-map sector (optional, keeps it authoritative) -----------------------
-    if sector_mapping is not None:
-        clean["sector"] = clean["symbol"].map(sector_mapping)
+    # ---- sector (kept as-is from the source CSV) --------------------------------
     clean["sector"] = clean["sector"].astype(str).str.strip()
     clean.loc[clean["sector"].isin(["nan", "None", ""]), "sector"] = "Unknown"
 
@@ -161,7 +146,7 @@ def clean_floorsheet(df: pd.DataFrame, sector_mapping: dict | None = None) -> tu
     return clean, report
 
 
-clean_floorsheet_full, cleaning_report = clean_floorsheet(floorsheet, SECTOR_MAPPING)
+clean_floorsheet_full, cleaning_report = clean_floorsheet(floorsheet)
 
 print("Cleaning report:")
 for k, v in cleaning_report.items():
