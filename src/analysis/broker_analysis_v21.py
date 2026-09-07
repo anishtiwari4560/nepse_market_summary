@@ -59,7 +59,7 @@ CRITICAL_COLS = ["transaction_no", "symbol", "buyer", "seller", "quantity", "dat
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
-CSV_PATH = PROJECT_ROOT / "data" / "raw" / "historic_stocK_data" / "historic_floorsheet_data.csv"
+CSV_PATH = PROJECT_ROOT / "data" / "raw" / "historic_stock_data" / "historic_floorsheet_data.csv"
 
 floorsheet = pd.read_csv(CSV_PATH, low_memory=False)
 
