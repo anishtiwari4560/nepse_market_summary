@@ -1,7 +1,3 @@
-# ==========================================
-# UPDATE LATEST HTML REPORT
-# ==========================================
-
 from pathlib import Path
 import shutil
 
@@ -69,7 +65,7 @@ latest_report = max(
 
 
 # ==========================================
-# 8. COPY LATEST REPORT
+# 8. COPY LATEST REPORT TO index.html
 # ==========================================
 
 shutil.copy2(
@@ -79,9 +75,66 @@ shutil.copy2(
 
 
 # ==========================================
-# 9. CONFIRM
+# 9. BROKER HTML REPORT DIRECTORY
 # ==========================================
 
-print("Latest report updated successfully.")
-print(f"Latest report : {latest_report.name}")
-print(f"Saved as      : {INDEX_FILE}")
+BROKER_REPORT_DIR = REPORT_DIR / "html_report"
+
+
+# ==========================================
+# 10. BROKER OUTPUT FILE
+# ==========================================
+
+BROKER_FILE = SHOW_DIR / "broker.html"
+
+
+# ==========================================
+# 11. FIND BROKER HTML REPORTS
+# ==========================================
+
+broker_html_files = list(
+    BROKER_REPORT_DIR.glob("*.html")
+)
+
+
+# ==========================================
+# 12. CHECK BROKER REPORTS EXIST
+# ==========================================
+
+if not broker_html_files:
+    raise FileNotFoundError(
+        f"No HTML broker report found in: {BROKER_REPORT_DIR}"
+    )
+
+
+# ==========================================
+# 13. FIND MOST RECENT BROKER REPORT
+# ==========================================
+
+latest_broker_report = max(
+    broker_html_files,
+    key=lambda file: file.stat().st_mtime
+)
+
+
+# ==========================================
+# 14. COPY LATEST BROKER REPORT
+# ==========================================
+
+shutil.copy2(
+    latest_broker_report,
+    BROKER_FILE
+)
+
+
+# ==========================================
+# 15. CONFIRM
+# ==========================================
+
+print("Latest reports updated successfully.")
+print()
+print(f"Latest report        : {latest_report.name}")
+print(f"Saved as             : {INDEX_FILE}")
+print()
+print(f"Latest broker report : {latest_broker_report.name}")
+print(f"Saved as             : {BROKER_FILE}")

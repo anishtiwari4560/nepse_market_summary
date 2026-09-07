@@ -178,17 +178,7 @@ jobs:
           python src/scraper/Script_scrapping_ml_light.py
 
 
-      # ==========================================
-      # 12. RUN SECTOR ANALYSIS REPORT (builds the PDF)
-      # ==========================================
-      - name: Run sector analysis report
-        run: |
 
-          echo "=========================================="
-          echo "Running NEPSE Summary Report / Sector Analysis"
-          echo "=========================================="
-
-          python src/analysis/nepse_summary_report_sector_analysis__v13.py
 
       # ==========================================
       # 12.1. RUN SECTOR ANALYSIS REPORT (builds the html)
@@ -200,7 +190,19 @@ jobs:
           echo "Running NEPSE Summary Report / Sector Analysis"
           echo "=========================================="
 
-          python src/analysis/nepse_summary_report_sector_analysis_html_gen__v3.py
+          python src/analysis/nepse_summary_report_sector_analysis_html_gen__v7.py
+
+      # ==========================================
+      # 12.1. RUN SECTOR ANALYSIS REPORT (builds the html)
+      # ==========================================
+      - name: Run sector analysis report
+        run: |
+
+          echo "=========================================="
+          echo "Running NEPSE Summary Report / Sector Analysis"
+          echo "=========================================="
+
+          python src/analysis/broker_analysis_v21.py
 
       # ==========================================
       # 12.3.   refresh index.html with new .html file 

@@ -15,3 +15,5 @@ reportlab
 tenacity
 snowflake-connector-python[pandas]
 pypdf
+networkx
+scipy
