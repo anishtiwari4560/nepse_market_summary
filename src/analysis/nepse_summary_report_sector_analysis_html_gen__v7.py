@@ -131,18 +131,30 @@ nepse["Intraday_Range_Points"] = (
     nepse["NEPSE_High"] - nepse["NEPSE_Low"]
 )
 
-# Point change is the actual session movement:
-# Close - Open (not a pre-existing/possibly missing CSV column).
-nepse["NEPSE_Point_Change"] = (
-    nepse["NEPSE_Close"] - nepse["NEPSE_Open"]
-)
-
 # Same derived columns on the full (untrimmed) history, needed for the
 # 5D/20D/60D comparisons and trend/regime read in Market Intelligence.
 nepse_full["Intraday_Range_%"] = (
     (nepse_full["NEPSE_High"] - nepse_full["NEPSE_Low"]) / nepse_full["NEPSE_Open"]
 ) * 100
-nepse_full["NEPSE_Point_Change"] = nepse_full["NEPSE_Close"] - nepse_full["NEPSE_Open"]
+
+# Point change is the actual index movement reported by NEPSE: today's
+# close vs. the *previous session's* close (not Close - Open, which is
+# only the intraday move and understates/misstates the real point change,
+# e.g. showing 1.85 when the actual reported change was 18.8).
+# Computed on the full, ascending-sorted history first so the diff() is
+# correct even for the first row of the trimmed `nepse` window, then
+# copied across by Date -- never recomputed from Open on the trimmed slice.
+nepse_full["NEPSE_Point_Change"] = nepse_full["NEPSE_Close"].diff()
+
+nepse = nepse.merge(
+    nepse_full[["Date", "NEPSE_Point_Change"]],
+    on="Date",
+    how="left",
+)
+# Guard against an edge case where the very first available session in the
+# entire dataset falls inside the trimmed window (no prior close exists at
+# all) -- fall back to 0.0 rather than leaving/propagating a NaN into KPIs.
+nepse["NEPSE_Point_Change"] = nepse["NEPSE_Point_Change"].fillna(0.0)
 nepse_full["NEPSE_SMA5"] = nepse_full["NEPSE_Close"].rolling(5, min_periods=5).mean()
 nepse_full["NEPSE_SMA20"] = nepse_full["NEPSE_Close"].rolling(20, min_periods=20).mean()
 nepse_full["NEPSE_SMA60"] = nepse_full["NEPSE_Close"].rolling(60, min_periods=60).mean()
@@ -1478,7 +1490,7 @@ def extract_technicals(latest_day_df, technical_df):
 
 def extract_scanner_stocks(stock_df, latest_date, technicals=None, scores=None):
     """Full stock universe for the latest date -- backs the Market
-    Scanner (Activity_Signal filters) and the Global Stock Search."""
+    Scanner (Activity_Signal filters)."""
     technicals = technicals or {}
     scores = scores or {}
     day_df = stock_df[stock_df["Date"] == latest_date].copy()
@@ -1584,7 +1596,11 @@ def build_report_payload():
         })
 
     nepse_chart = {
-        "dates": [d.strftime("%m-%d") for d in nepse_sorted["Date"]],
+        # Full real date (with year) so it's never ambiguous. Format is
+        # controlled purely by the Python string here; the chart forces
+        # xaxis.type='category' in JS so Plotly displays this string
+        # verbatim and never re-parses/guesses a date from it.
+        "dates": [d.strftime("%d %b %Y") for d in nepse_sorted["Date"]],
         "close": [_safe_num(v) for v in nepse_sorted["NEPSE_Close"]],
         "pct": [_safe_num(v) for v in nepse_sorted["NEPSE_Pct Change"]],
         "open": [_safe_num(v) for v in nepse_sorted["NEPSE_Open"]],
@@ -1779,6 +1795,7 @@ section h2{font-size:19px; margin:0 0 4px; letter-spacing:-.01em;}
 .chart-box{width:100%;}
 .chart-box-lg{height:420px;}
 @media(max-width:640px){.chart-box-lg{height:300px;}}
+.no-zoom-chart .modebar-container{display:none!important;}
 .grid{display:grid; gap:14px;}
 .grid-4{grid-template-columns:repeat(4,1fr);}
 .grid-3{grid-template-columns:repeat(3,1fr);}
@@ -1865,14 +1882,6 @@ table.data-table tbody tr:nth-child(even){background:color-mix(in srgb, var(--su
 
 /* scanner */
 #scannerFilterBar{display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px;}
-
-/* search results */
-#searchResults{margin-top:10px; display:none;}
-.search-result-row{
-  display:flex; justify-content:space-between; padding:9px 12px; border:1px solid var(--border);
-  border-radius:8px; margin-bottom:6px; background:var(--surface); font-size:13px; cursor:pointer;
-}
-.search-result-row:hover{border-color:var(--accent-2);}
 
 /* warning banner */
 .warning-banner{
@@ -1978,57 +1987,23 @@ footer{padding:26px 0 50px; text-align:center; color:var(--text-faint); font-siz
   <nav class="subnav no-print">
     <a href="#overview">Overview</a>
     <a href="#market-summary">Market Summary</a>
-    <a href="#scanner">Scanner</a>
-    <a href="#stock-search">Search</a>
-    <a href="#insights">Insights</a>
-    <a href="#market-intelligence">Market Intelligence</a>
     <a href="#breadth">Breadth</a>
+    <a href="#scanner">Scanner</a>
     <a href="#gainers-losers">Gainers/Losers</a>
     <a href="#volume">Volume</a>
     <a href="#turnover">Turnover</a>
-    <a href="#week52">52-Week</a>
     <a href="#stock-ranking">Ranking</a>
+    <a href="#week52">52-Week</a>
     <a href="#sector-performance">Sector Performance</a>
     <a href="#sector-analysis">Sector Analysis</a>
+    <a href="#insights">Insights</a>
+    <a href="#market-intelligence">Market Intelligence</a>
   </nav>
-
-  <section id="scanner">
-    <h2>Market Scanner</h2>
-    <p class="section-desc">Filter the full stock universe by activity signal.</p>
-    <div id="scannerFilterBar" class="no-print"></div>
-    <div class="card"><div id="scannerTableRoot"></div></div>
-  </section>
-
-  <section id="stock-search">
-    <h2>Global Stock Search</h2>
-    <p class="section-desc">Search for a symbol to see its latest snapshot.</p>
-    <div class="card">
-      <input type="text" id="globalSearch" class="search-input" placeholder="e.g. NABIL" autocomplete="off">
-      <div id="searchResults"></div>
-    </div>
-  </section>
-
-  <section id="insights">
-    <h2>Market Insights</h2>
-    <p class="section-desc">Key observations from the latest session. Descriptive only &mdash; not investment advice.</p>
-    <div id="sessionWarning"></div>
-    <ul class="obs-list" id="obsList"></ul>
-  </section>
-
-  <section id="market-intelligence">
-    <h2>Market Intelligence</h2>
-    <p class="section-desc">Breadth, concentration and regime analytics beyond plain descriptive stats.</p>
-    <div class="grid grid-4" id="miGrid"></div>
-    <div class="card" style="margin-top:14px;">
-      <h3 style="margin-top:0;font-size:14px;">NEPSE vs. Moving Averages</h3>
-      <div id="miAveragesRoot"></div>
-    </div>
-  </section>
 
   <section id="chart-section">
     <h2>Market Performance</h2>
     <p class="section-desc" id="chartDaysDesc">NEPSE index over recent trading sessions. Hover any point for the index level and daily % change.</p>
-    <div class="card"><div id="nepseChart" class="chart-box chart-box-lg"></div></div>
+    <div class="card"><div id="nepseChart" class="chart-box chart-box-lg no-zoom-chart"></div></div>
     <div class="grid grid-3" style="margin-top:14px;">
       <div class="card"><div class="lbl" style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;">Daily Volatility</div><div class="val" id="indVol" style="font-size:20px;font-weight:800;margin-top:6px;">-</div><div class="note" style="font-size:12px;color:var(--text-faint);">Std. deviation of daily % change</div></div>
       <div class="card"><div class="lbl" style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;">Average Daily Return</div><div class="val" id="indRet" style="font-size:20px;font-weight:800;margin-top:6px;">-</div><div class="note" style="font-size:12px;color:var(--text-faint);">Mean daily NEPSE % change</div></div>
@@ -2057,6 +2032,13 @@ footer{padding:26px 0 50px; text-align:center; color:var(--text-faint); font-siz
     </div>
   </section>
 
+  <section id="scanner">
+    <h2>Market Scanner</h2>
+    <p class="section-desc">Filter the full stock universe by activity signal.</p>
+    <div id="scannerFilterBar" class="no-print"></div>
+    <div class="card"><div id="scannerTableRoot"></div></div>
+  </section>
+
   <section id="gainers-losers">
     <h2>Top Gainers &amp; Losers</h2>
     <p class="section-desc">Top gaining and losing stocks for the latest available trading date. Scroll within each table to see more.</p>
@@ -2082,6 +2064,12 @@ footer{padding:26px 0 50px; text-align:center; color:var(--text-faint); font-siz
     <div class="card"><div id="turnoverTableRoot"></div></div>
   </section>
 
+  <section id="stock-ranking">
+    <h2>Stock Ranking &mdash; Opportunity Score</h2>
+    <p class="section-desc">A 0-100 composite of momentum, volume confirmation, trend, VWAP position, 52-week position and liquidity. Descriptive ranking only &mdash; not investment advice. Click a row's score to see its factor breakdown.</p>
+    <div class="card"><div id="rankingTableRoot"></div></div>
+  </section>
+
   <section id="week52">
     <h2>52-Week Analysis</h2>
     <p class="section-desc">Stocks nearest their 52-week high and low, with position on the 52-week range. Scroll within each table to see more.</p>
@@ -2095,12 +2083,6 @@ footer{padding:26px 0 50px; text-align:center; color:var(--text-faint); font-siz
     </div>
   </section>
 
-  <section id="stock-ranking">
-    <h2>Stock Ranking &mdash; Opportunity Score</h2>
-    <p class="section-desc">A 0-100 composite of momentum, volume confirmation, trend, VWAP position, 52-week position and liquidity. Descriptive ranking only &mdash; not investment advice. Click a row's score to see its factor breakdown.</p>
-    <div class="card"><div id="rankingTableRoot"></div></div>
-  </section>
-
   <section id="sector-performance">
     <h2>Sector Performance</h2>
     <p class="section-desc">All sectors ranked by latest-session % change.</p>
@@ -2112,6 +2094,23 @@ footer{padding:26px 0 50px; text-align:center; color:var(--text-faint); font-siz
     <p class="section-desc">Select a sector to jump to its detailed breakdown. Relative Strength is the sector's % change minus the market (NEPSE) % change; Turnover Share is the sector's share of total market turnover.</p>
     <div id="sectorFilterBar" class="no-print"></div>
     <div id="sectorSections"></div>
+  </section>
+
+  <section id="insights">
+    <h2>Market Insights</h2>
+    <p class="section-desc">Key observations from the latest session. Descriptive only &mdash; not investment advice.</p>
+    <div id="sessionWarning"></div>
+    <ul class="obs-list" id="obsList"></ul>
+  </section>
+
+  <section id="market-intelligence">
+    <h2>Market Intelligence</h2>
+    <p class="section-desc">Breadth, concentration and regime analytics beyond plain descriptive stats.</p>
+    <div class="grid grid-4" id="miGrid"></div>
+    <div class="card" style="margin-top:14px;">
+      <h3 style="margin-top:0;font-size:14px;">NEPSE vs. Moving Averages</h3>
+      <div id="miAveragesRoot"></div>
+    </div>
   </section>
 
 </main>
@@ -2152,6 +2151,13 @@ function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<
 function DataTable(root, opts){
   const columns = opts.columns, rows = opts.rows, pageSize = opts.pageSize || 10, search = opts.search !== false;
   const state = { page:0, sortKey: opts.defaultSortKey || null, sortDir: opts.defaultSortDir || -1, query:'' };
+  // Only re-focus the search box on a render that was triggered by typing
+  // in that same box (see the 'input' listener below). Renders triggered
+  // by something else -- e.g. clicking a Market Scanner filter chip, which
+  // calls refreshScanner() -> a brand-new DataTable() -- must NOT steal
+  // focus into the search input; that was yanking the cursor into the
+  // search box whenever a user just clicked a filter/signal chip.
+  let focusSearchOnRender = false;
 
   function filteredRows(){
     let r = rows;
@@ -2213,8 +2219,14 @@ function DataTable(root, opts){
 
     const searchInput = root.querySelector('[data-role="search"]');
     if(searchInput){
-      searchInput.addEventListener('input', e=>{ state.query = e.target.value; state.page=0; render(); });
-      searchInput.focus(); searchInput.setSelectionRange(state.query.length, state.query.length);
+      searchInput.addEventListener('input', e=>{
+        state.query = e.target.value; state.page = 0;
+        focusSearchOnRender = true;
+        render();
+      });
+      if(focusSearchOnRender){
+        searchInput.focus(); searchInput.setSelectionRange(state.query.length, state.query.length);
+      }
     }
     root.querySelectorAll('thead th').forEach(th=>{
       th.addEventListener('click', ()=>{
@@ -2273,20 +2285,34 @@ function drawLineChart(divId, dates, values, pct, opts){
   opts = opts || {};
   registerChart(divId, ()=>{
     const t = THEME_COLORS[currentTheme()];
-    const netUp = values.filter(v=>v!==null).length>1 ? (values[values.length-1] >= values.find(v=>v!==null)) : true;
+    // responsiveDays lets the number of sessions shown depend on the
+    // current viewport, re-evaluated on every draw (including resize) --
+    // fewer, larger points on narrow mobile screens, more on wide screens.
+    let d = dates, values_ = values, pct_ = pct;
+    if(opts.responsiveDays){
+      const n = isMobileViewport() ? opts.responsiveDays.mobile : opts.responsiveDays.desktop;
+      d = dates.slice(-n); values_ = values.slice(-n); pct_ = pct.slice(-n);
+      if(opts.onDaysChange) opts.onDaysChange(d.length);
+    }
+    const dates_ = d;
+    const netUp = values_.filter(v=>v!==null).length>1 ? (values_[values_.length-1] >= values_.find(v=>v!==null)) : true;
     const lineColor = t.accent;
     const fillColor = netUp ? t.green : t.red;
     const trace = {
-      x:dates, y:values, mode:'lines+markers', type:'scatter', fill:'tozeroy',
+      x:dates_, y:values_, mode:'lines+markers', type:'scatter', fill:'tozeroy',
       line:{color:lineColor,width:2.5, shape:'spline'}, marker:{size:6, color:lineColor},
       fillcolor: fillColor + '18',
-      customdata:pct, hovertemplate:'%{x}<br>NEPSE Index: %{y:,.2f}<br>Daily Change: %{customdata:+.2f}%<extra></extra>'
+      customdata:pct_, hovertemplate:'%{x}<br>NEPSE Index: %{y:,.2f}<br>Daily Change: %{customdata:+.2f}%<extra></extra>'
     };
-    const yVals = values.filter(v=>v!==null && v!==undefined);
+    const yVals = values_.filter(v=>v!==null && v!==undefined);
     const yMin = Math.min(...yVals), yMax = Math.max(...yVals);
     const pad = (yMax-yMin)*0.15 || yMax*0.02 || 1;
     const mobile = isMobileViewport();
     const xAxis = {
+      // type:'category' forces Plotly to show dates_ verbatim as labels
+      // instead of auto-detecting/parsing them as a date axis (which is
+      // what was silently inventing wrong years before).
+      type:'category',
       gridcolor:t.grid, color:t.muted, tickangle:-45, automargin:true,
       nticks: mobile ? 6 : undefined
     };
@@ -2296,7 +2322,14 @@ function drawLineChart(divId, dates, values, pct, opts){
       xAxis.fixedrange = true; yAxis.fixedrange = true;
       config = Object.assign({}, PLOTLY_CONFIG, {displayModeBar:false, scrollZoom:false, doubleClick:false});
     }
-    Plotly.newPlot(divId, [trace], baseLayout({dragmode:opts.disableZoom?false:undefined, xaxis:xAxis, yaxis:yAxis}), config);
+    Plotly.newPlot(divId, [trace], baseLayout({dragmode:opts.disableZoom?false:undefined, xaxis:xAxis, yaxis:yAxis}), config).then(gd=>{
+      if(opts.disableZoom){
+        // Belt-and-suspenders: some Plotly builds re-inject the modebar on
+        // hover even with displayModeBar:false, so strip it after render too.
+        const mb = gd.querySelector('.modebar-container');
+        if(mb) mb.remove();
+      }
+    });
   });
 }
 
@@ -2371,10 +2404,17 @@ function renderExec(){
 /* ---------------- NEPSE chart + indicators + daily table ---------------- */
 function renderMarketChart(){
   const c = DATA.nepse_chart;
-  const n = c.dates.length;
-  document.getElementById('chartDaysDesc').textContent =
-    `NEPSE index over the last ${n} trading session${n===1?'':'s'}. Hover any point for the index level and daily % change.`;
-  drawLineChart('nepseChart', c.dates, c.close, c.pct, {disableZoom:true});
+  // Show fewer sessions on narrow/mobile screens and more on wide screens
+  // so points stay readable either way; re-evaluated on every redraw
+  // (including on resize) inside drawLineChart via responsiveDays.
+  drawLineChart('nepseChart', c.dates, c.close, c.pct, {
+    disableZoom:true,
+    responsiveDays:{ mobile:7, desktop:15 },
+    onDaysChange: n => {
+      document.getElementById('chartDaysDesc').textContent =
+        `NEPSE index over the last ${n} trading session${n===1?'':'s'}. Hover any point for the index level and daily % change.`;
+    }
+  });
   document.getElementById('indVol').textContent = fmtNum(DATA.indicators.daily_volatility)+'%';
   document.getElementById('indRet').textContent = fmtPct(DATA.indicators.average_return);
   document.getElementById('indRet').className = 'val ' + pctClass(DATA.indicators.average_return);
@@ -2587,24 +2627,6 @@ function renderScanner(){
   refreshScanner();
 }
 
-/* ---------------- global search ---------------- */
-function renderGlobalSearch(){
-  const input = document.getElementById('globalSearch');
-  const results = document.getElementById('searchResults');
-  input.addEventListener('input', ()=>{
-    const q = input.value.trim().toUpperCase();
-    if(!q){ results.style.display='none'; results.innerHTML=''; return; }
-    const matches = DATA.scanner_stocks.filter(r=>r.symbol.toUpperCase().includes(q)).slice(0,20);
-    if(!matches.length){ results.style.display='block'; results.innerHTML = '<div class="empty-note">No matching symbol found in the latest session.</div>'; return; }
-    results.style.display='block';
-    results.innerHTML = matches.map(r=>`
-      <div class="search-result-row">
-        <span><b>${escapeHtml(r.symbol)}</b> &nbsp;<span style="color:var(--text-faint);">${escapeHtml(r.sector)}</span></span>
-        <span>LTP ${fmtNum(r.ltp)} &nbsp; <span class="${pctClass(r.pct)}">${fmtPct(r.pct)}</span> &nbsp; Vol ${fmtInt(r.volume)} &nbsp; ${escapeHtml(r.signal)}</span>
-      </div>`).join('');
-  });
-}
-
 /* ---------------- observations ---------------- */
 function renderObservations(){
   document.getElementById('obsList').innerHTML = DATA.observations.map(o=>`<li>${escapeHtml(o)}</li>`).join('');
@@ -2761,7 +2783,6 @@ function boot(){
   safeCall(renderSectorFilterBar, 'renderSectorFilterBar');
   safeCall(renderSectorSections, 'renderSectorSections');
   safeCall(renderScanner, 'renderScanner');
-  safeCall(renderGlobalSearch, 'renderGlobalSearch');
   safeCall(renderObservations, 'renderObservations');
   safeCall(initTheme, 'initTheme');
   safeCall(initNav, 'initNav');
