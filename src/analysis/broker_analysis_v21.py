@@ -118,6 +118,16 @@ def clean_floorsheet(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     clean.loc[mask_fix_rate, "rate"] = clean.loc[mask_fix_rate, "amount"] / clean.loc[mask_fix_rate, "quantity"]
     report["rate_recomputed_from_amount_qty"] = int(mask_fix_rate.sum())
 
+    # ---- fill remaining missing additive numeric values with 0 --------------------
+    # quantity/amount are additive (summed across rows in downstream aggregations),
+    # so any value still missing after the recompute step above is filled with 0
+    # rather than left as NaN or dropped. This must run AFTER the recompute logic
+    # above, which relies on distinguishing "missing" from "zero".
+    report["quantity_filled_with_zero"] = int(clean["quantity"].isna().sum())
+    report["amount_filled_with_zero"] = int(clean["amount"].isna().sum())
+    clean["quantity"] = clean["quantity"].fillna(0)
+    clean["amount"] = clean["amount"].fillna(0)
+
     # ---- date field ---------------------------------------------------------------
     clean["date"] = pd.to_datetime(clean["date"], errors="coerce")
 
@@ -156,17 +166,21 @@ for k, v in cleaning_report.items():
     print(f"  {k}: {v}")
 
 # Rows that fail critical validation (missing transaction_no/symbol/buyer/seller/date,
-# or non-positive quantity) are kept in clean_floorsheet_full_all_rows for inspection —
-# nothing is silently dropped. Export them for review, e.g.:
-#   clean_floorsheet_full_all_rows.loc[~clean_floorsheet_full_all_rows["is_valid_row"]].to_csv(...)
+# or non-positive/originally-missing quantity) are RETAINED here. "is_valid_row" is kept
+# as an informational flag only — e.g. for auditing via
+#   clean_floorsheet_full_all_rows.loc[~clean_floorsheet_full_all_rows["is_valid_row"]]
+# — but it is no longer used to filter. Every downstream calculation in this file
+# (broker sums, matrices, historical/script analysis, etc.) now runs on the FULL
+# dataset, under the same variable name the pipeline always used.
 #
-# But every downstream calculation in this file (broker sums, matrices, etc.) still
-# needs to run on VALID rows only, or invalid/missing data would silently pollute the
-# aggregated figures. So the rest of the pipeline below uses this filtered view, under
-# the same variable name it always used.
-clean_floorsheet_full = clean_floorsheet_full_all_rows.loc[
-    clean_floorsheet_full_all_rows["is_valid_row"]
-].reset_index(drop=True)
+# NOTE: because nothing is filtered out anymore, aggregations such as trade counts,
+# volumes, and value sums will include rows with a zero-filled quantity/amount (from
+# originally missing values) and rows with missing/NaT dates or missing buyer/seller
+# identifiers. Rows with missing buyer/seller will still be naturally excluded from
+# groupby(["buyer", ...]) / groupby(["seller", ...]) aggregations, since pandas drops
+# NaN group keys by default. Rows with NaT dates will not match any specific
+# `latest_date` in filter_latest_date() and will be excluded from ALL_TRADING_DATES.
+clean_floorsheet_full = clean_floorsheet_full_all_rows.reset_index(drop=True)
 
 
 # ## 4. Identify the Latest Available Trading Date
