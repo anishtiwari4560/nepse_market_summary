@@ -85,14 +85,42 @@ chrome_options.add_argument(
     "AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/151.0.0.0 Safari/537.36"
 )
+# nepalstock.com is an Angular SPA that fetches the floorsheet via an
+# authenticated XHR call after page load. Headless Chrome exposes
+# navigator.webdriver = true by default, and some sites (this one included)
+# quietly serve an empty/partial page to obvious automation rather than an
+# outright error, which is why this can fail in CI while looking fine when
+# you watch it run locally in a non-headless browser.
+chrome_options.add_argument("--disable-blink-features=AutomationControlled")
+chrome_options.add_experimental_option("excludeSwitches", ["enable-automation"])
+chrome_options.add_experimental_option("useAutomationExtension", False)
 
 driver = webdriver.Chrome(options=chrome_options)
+driver.execute_cdp_cmd(
+    "Page.addScriptToEvaluateOnNewDocument",
+    {"source": "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"},
+)
 wait = WebDriverWait(driver, PAGE_LOAD_TIMEOUT)
 
 driver.get(URL)
 
 wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "table.table")))
 print("Website loaded successfully")
+
+
+def dump_debug_artifacts(driver, tag):
+    """Save a screenshot + full HTML of the current page so a CI failure can
+    actually be diagnosed instead of just logging 'not found'. These get
+    written next to the script; upload them as a workflow artifact (see the
+    actions/upload-artifact step suggested in the accompanying notes)."""
+    debug_dir = Path(__file__).resolve().parent / "_debug"
+    debug_dir.mkdir(exist_ok=True)
+    try:
+        driver.save_screenshot(str(debug_dir / f"{tag}.png"))
+        (debug_dir / f"{tag}.html").write_text(driver.page_source, encoding="utf-8")
+        print(f"  [debug] saved {tag}.png / {tag}.html -> {debug_dir}")
+    except Exception as e:
+        print(f"  [debug] could not save debug artifacts: {e}")
 
 
 # ==================================================
@@ -220,6 +248,22 @@ def save_checkpoint(all_pages, path):
 # 4. SCRAPE ALL PAGES
 # ==================================================
 
+def wait_for_rows(driver, timeout=PAGE_LOAD_TIMEOUT):
+    """Block until the floorsheet tbody actually has at least one <tr>.
+    Presence of the <table> element is not enough — on this site the table
+    shell renders immediately while the rows are filled in later by an
+    async API call, and that call can be slower (or blocked) on a CI
+    runner than on a local machine."""
+    def _has_rows(d):
+        table = get_floorsheet_table(d)
+        if table is None:
+            return False
+        tbody = table.find("tbody")
+        return bool(tbody and tbody.find_all("tr"))
+
+    return WebDriverWait(driver, timeout).until(_has_rows)
+
+
 trade_date = get_asof_date(driver)
 print(f"Floorsheet 'As of' date detected: {trade_date}")
 
@@ -228,6 +272,20 @@ page_number = 1
 
 while True:
     print(f"\nScraping page {page_number}...")
+
+    if page_number == 1:
+        try:
+            wait_for_rows(driver, timeout=PAGE_LOAD_TIMEOUT)
+        except TimeoutException:
+            print("  No rows appeared after initial load — reloading once and giving it extra time.")
+            dump_debug_artifacts(driver, "page1_before_reload")
+            driver.get(URL)
+            wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "table.table")))
+            try:
+                wait_for_rows(driver, timeout=PAGE_LOAD_TIMEOUT)
+            except TimeoutException:
+                print("  Still no rows after reload.")
+                dump_debug_artifacts(driver, "page1_after_reload")
 
     df_page = None
     for attempt in range(1, MAX_RETRIES_PER_PAGE + 1):
@@ -240,6 +298,7 @@ while True:
 
     if df_page is None or df_page.empty:
         print("No data found on current page. Stopping.")
+        dump_debug_artifacts(driver, f"page{page_number}_empty")
         break
 
     print(f"Rows extracted: {len(df_page)}")
