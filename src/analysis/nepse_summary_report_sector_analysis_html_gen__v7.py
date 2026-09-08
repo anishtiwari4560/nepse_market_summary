@@ -43,12 +43,7 @@ SECTOR_RECENT_DAYS = 7
 HISTORIC_STOCK_CSV_PATH = (
     PROJECT_ROOT / "data" / "raw" / "historic_stock_data" / "historic_stock_data.csv"
 )
-TOP_N = 10
 TOP_ANALYSIS_DATES = 1
-
-# How many stocks to list on each side of the market-wide 52-Week
-# Distance Analysis section (nearing high / nearing low).
-WEEK52_WATCHLIST_N = 16
 
 # Market Performance chart / daily table: show at least this many of
 # the most recent trading sessions. If the dataset has more than this
@@ -60,9 +55,11 @@ WEEK52_WATCHLIST_N = 16
 # exist, every available session is shown -- nothing is fabricated.
 MIN_CHART_DAYS = 20
 
-# Number of gainers/losers/volume/turnover rows to show in the
-# (now-scrollable) Top Gainers & Losers tables.
-GAINERS_LOSERS_N = 20
+# The Market Scanner's Top Gainers/Losers/Volume/Turnover and Near
+# 52-Week High/Low tabs list every stock (not just a capped top-N) --
+# extract_gainers_losers/extract_top_ranked/extract_week52 all take an
+# optional row-limit "n" that defaults to None (no cap, full list).
+# The tabs paginate client-side instead, 8 rows per page.
 
 # Minimum look-back (trading days) needed before a given technical
 # indicator is considered reliable enough to compute/display.
@@ -484,9 +481,9 @@ def _compute_stock_derived_metrics(stock_df):
         has_volume_confirmation = pd.notna(vr) and vr >= 1.5
 
         if pd.notna(wk_pos) and wk_pos >= 95:
-            return "Near 52W High"
+            return "Near 52 Week High"
         if pd.notna(wk_pos) and wk_pos <= 5:
-            return "Near 52W Low"
+            return "Near 52 Week Low"
         if pd.notna(vr) and vr >= 2.0 and has_liquidity:
             return "High Volume"
         if pd.notna(pct) and pct >= 4:
@@ -1153,9 +1150,9 @@ opportunity_scores = compute_opportunity_scores(
 # average_return, average_intraday_range, sector_data, sector_names,
 # sector_breadth, top_stock_df, top_latest_dates, observations,
 # money_bn, clean_index_title, format_sector_turnover,
-# match_sector_name, compute_stock_breadth, _RANKED_TABLE_COLUMNS,
-# TOP_N, WEEK52_WATCHLIST_N) and returns plain Python dicts/lists
-# (JSON-serializable) that back the interactive HTML report.
+# match_sector_name, compute_stock_breadth, _RANKED_TABLE_COLUMNS)
+# and returns plain Python dicts/lists (JSON-serializable) that back
+# the interactive HTML report.
 # ============================================================
 
 
@@ -1170,17 +1167,23 @@ def _safe_num(value):
     return f
 
 
-def extract_gainers_losers(stock_df, latest_date, n=GAINERS_LOSERS_N):
-    """Same ranking as _build_gainer_loser_table, as plain rows."""
+def extract_gainers_losers(stock_df, latest_date, n=None):
+    """Same ranking as _build_gainer_loser_table, as plain rows.
+    n=None (default) returns every gainer/loser for the date -- the
+    Market Scanner's Top Gainers/Losers tabs paginate the full list
+    client-side rather than being capped here."""
     date_df = stock_df[stock_df["Date"] == latest_date].copy()
     date_df["Pct Change"] = pd.to_numeric(date_df["Pct Change"], errors="coerce")
 
     gainers = date_df[date_df["Pct Change"] > 0].sort_values(
         "Pct Change", ascending=False
-    ).head(n)
+    )
     losers = date_df[date_df["Pct Change"] < 0].sort_values(
         "Pct Change", ascending=True
-    ).head(n)
+    )
+    if n is not None:
+        gainers = gainers.head(n)
+        losers = losers.head(n)
 
     def _row(r, rank):
         return {
@@ -1199,14 +1202,18 @@ def extract_gainers_losers(stock_df, latest_date, n=GAINERS_LOSERS_N):
     return gainer_rows, loser_rows
 
 
-def extract_top_ranked(stock_df, latest_date, metric):
-    """Same ranking as _build_top_ranked_table (volume/turnover), as plain rows."""
+def extract_top_ranked(stock_df, latest_date, metric, n=None):
+    """Same ranking as _build_top_ranked_table (volume/turnover), as
+    plain rows. n=None (default) returns every stock for the date --
+    the Scanner's Top Volume/Turnover tabs paginate client-side."""
     config = _RANKED_TABLE_COLUMNS[metric]
     date_df = stock_df[stock_df["Date"] == latest_date].copy()
     date_df[config["sort_col"]] = pd.to_numeric(date_df[config["sort_col"]], errors="coerce")
     top_df = date_df.dropna(subset=[config["sort_col"]]).sort_values(
         config["sort_col"], ascending=config["ascending"]
-    ).head(TOP_N)
+    )
+    if n is not None:
+        top_df = top_df.head(n)
 
     rows = []
     for i, (_, r) in enumerate(top_df.iterrows()):
@@ -1224,14 +1231,18 @@ def extract_top_ranked(stock_df, latest_date, metric):
     return rows
 
 
-def extract_week52(stock_df, latest_date):
-    """Same ranking as build_52week_distance_section, as plain rows."""
+def extract_week52(stock_df, latest_date, n=None):
+    """Same ranking as build_52week_distance_section, as plain rows.
+    n=None (default) returns every stock with valid distance data --
+    the Scanner's Near 52-Week High/Low tabs paginate client-side."""
     latest_day_df = stock_df[stock_df["Date"] == latest_date].copy()
 
     def _watchlist(distance_col, price_col):
         sub = latest_day_df.dropna(subset=[distance_col]).copy()
         sub[distance_col] = pd.to_numeric(sub[distance_col], errors="coerce")
-        sub = sub.sort_values(distance_col, ascending=True).head(WEEK52_WATCHLIST_N)
+        sub = sub.sort_values(distance_col, ascending=True)
+        if n is not None:
+            sub = sub.head(n)
         rows = []
         for _, r in sub.iterrows():
             rows.append({
@@ -1609,16 +1620,6 @@ def build_report_payload():
         "turnover": [_safe_num(v) for v in nepse_sorted["NEPSE_Turnover"]],
     }
 
-    stock_breadth_data = compute_stock_breadth(latest_day_stock_df)
-    stock_breadth_json = {
-        "advancers": stock_breadth_data["advancers"],
-        "decliners": stock_breadth_data["decliners"],
-        "unchanged": stock_breadth_data["unchanged"],
-        "total": stock_breadth_data["total"],
-        "top_advancer": stock_breadth_data["top_advancer"],
-        "top_decliner": stock_breadth_data["top_decliner"],
-    }
-
     sector_breadth_json = {
         "advancers": sector_breadth["advancers"],
         "decliners": sector_breadth["decliners"],
@@ -1629,10 +1630,15 @@ def build_report_payload():
         ],
     }
 
-    gainers, losers = extract_gainers_losers(top_stock_df, latest_stock_date)
-    top_volume = extract_top_ranked(top_stock_df, latest_stock_date, "volume")
-    top_turnover = extract_top_ranked(top_stock_df, latest_stock_date, "turnover")
-    week52 = extract_week52(top_stock_df, latest_stock_date)
+    # Feeds the Market Scanner's curated tabs only (Top Gainers/Losers,
+    # Top Volume/Turnover, Near 52-Week High/Low) -- the old standalone
+    # sections were merged into Scanner. n=None (default) here means
+    # every stock is returned, ranked; the tabs paginate 8 rows/page
+    # client-side rather than the data being pre-capped.
+    scanner_gainers, scanner_losers = extract_gainers_losers(top_stock_df, latest_stock_date)
+    scanner_top_volume = extract_top_ranked(top_stock_df, latest_stock_date, "volume")
+    scanner_top_turnover = extract_top_ranked(top_stock_df, latest_stock_date, "turnover")
+    scanner_week52 = extract_week52(top_stock_df, latest_stock_date)
 
     market_intelligence = build_market_intelligence(
         nepse_full, latest_day_stock_df, sector_breadth
@@ -1685,12 +1691,11 @@ def build_report_payload():
         "nepse_chart": nepse_chart,
         "daily_table": daily_rows,
         "sector_breadth": sector_breadth_json,
-        "stock_breadth": stock_breadth_json,
-        "gainers": gainers,
-        "losers": losers,
-        "top_volume": top_volume,
-        "top_turnover": top_turnover,
-        "week52": week52,
+        "scanner_gainers": scanner_gainers,
+        "scanner_losers": scanner_losers,
+        "scanner_top_volume": scanner_top_volume,
+        "scanner_top_turnover": scanner_top_turnover,
+        "scanner_week52": scanner_week52,
         "sectors": sectors_json,
         "scanner_stocks": scanner_stocks,
         "technicals": technicals,
@@ -1796,6 +1801,18 @@ section h2{font-size:19px; margin:0 0 4px; letter-spacing:-.01em;}
 .chart-box-lg{height:420px;}
 @media(max-width:640px){.chart-box-lg{height:300px;}}
 .no-zoom-chart .modebar-container{display:none!important;}
+/* ---------- sector performance heatmap table ---------- */
+.heatmap-table{width:100%;border-collapse:collapse;font-size:13px;}
+.heatmap-table th{
+  text-align:left; padding:8px 12px; font-size:11px; font-weight:700;
+  text-transform:uppercase; color:var(--text-muted); border-bottom:1px solid var(--border);
+}
+.heatmap-table td{padding:9px 12px; border-bottom:1px solid var(--border); vertical-align:middle;}
+.heatmap-table tr:last-child td{border-bottom:none;}
+.heatmap-table .hm-rank{width:48px; color:var(--text-muted); font-weight:600;}
+.heatmap-table .hm-sector{font-weight:600;}
+.heatmap-table .hm-pct{width:110px; text-align:right; font-weight:700; border-radius:6px;}
+@media(max-width:640px){.heatmap-table{font-size:12px;} .heatmap-table th, .heatmap-table td{padding:7px 8px;}}
 .grid{display:grid; gap:14px;}
 .grid-4{grid-template-columns:repeat(4,1fr);}
 .grid-3{grid-template-columns:repeat(3,1fr);}
@@ -1803,7 +1820,7 @@ section h2{font-size:19px; margin:0 0 4px; letter-spacing:-.01em;}
 @media(max-width:1024px){.grid-4{grid-template-columns:repeat(2,1fr);} .grid-3{grid-template-columns:repeat(2,1fr);}}
 @media(max-width:640px){.grid-4,.grid-3,.grid-2{grid-template-columns:1fr;}}
 /* Market Summary KPI cards stay 2-up even on narrow phones */
-@media(max-width:640px){#kpiGrid.grid-4{grid-template-columns:repeat(2,1fr);}}
+@media(max-width:640px){#kpiGrid.grid-4,#miGrid.grid-4,#perfIndicatorsGrid.grid-3{grid-template-columns:repeat(2,1fr);}}
 
 /* ---------- KPI cards ---------- */
 .kpi{position:relative; overflow:hidden;}
@@ -1846,13 +1863,28 @@ table.data-table tbody tr:nth-child(even){background:color-mix(in srgb, var(--su
 }
 .pagination button:disabled{opacity:.35; cursor:default;}
 .empty-note{padding:14px; text-align:center; color:var(--text-faint); font-style:italic; font-size:12.5px;}
+.symbol-autocomplete{position:relative; margin-bottom:10px; max-width:320px;}
+.symbol-autocomplete .search-input{width:100%;}
+.ac-dropdown{
+  position:absolute; top:calc(100% + 4px); left:0; right:0; z-index:20;
+  background:var(--surface); border:1px solid var(--border); border-radius:8px;
+  box-shadow:0 6px 18px rgba(0,0,0,.12); max-height:220px; overflow-y:auto;
+}
+.ac-item{
+  display:flex; justify-content:space-between; gap:10px; padding:8px 12px;
+  font-size:12.5px; cursor:pointer; white-space:nowrap;
+}
+.ac-item:hover, .ac-item.ac-active{background:var(--surface-2);}
+.ac-item b{font-weight:700;}
+/* Market Scanner: single-script "Stock Details" table (search Mode 2) --
+   same .data-table look as the rest of the report, just narrower (2 cols,
+   key/value) with its symbol title spanning both columns. */
+table.stock-details-table{min-width:0; max-width:420px;}
+table.stock-details-table thead tr:first-child th{background:var(--surface-2); font-size:13px; text-align:left;}
+table.stock-details-table td:first-child{color:var(--text-faint); white-space:nowrap;}
+.ac-sector{color:var(--text-muted); font-size:11px; overflow:hidden; text-overflow:ellipsis;}
+.ac-empty{padding:8px 12px; font-size:12px; color:var(--text-faint); font-style:italic;}
 
-/* ---------- breadth ---------- */
-.breadth-stat{display:flex; flex-direction:column; gap:2px; padding:14px; border-radius:10px; border:1px solid var(--border);}
-.breadth-stat .n{font-size:22px; font-weight:800;}
-.breadth-stat.adv{border-left:4px solid var(--green);}
-.breadth-stat.dec{border-left:4px solid var(--red);}
-.breadth-stat.unc{border-left:4px solid var(--text-faint);}
 
 /* ---------- sector nav / heatmap ---------- */
 #sectorFilterBar{display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px;}
@@ -1881,7 +1913,9 @@ table.data-table tbody tr:nth-child(even){background:color-mix(in srgb, var(--su
 .pos-bar i{position:absolute; top:-3px; width:2px; height:12px; background:var(--accent); border-radius:1px;}
 
 /* scanner */
-#scannerFilterBar{display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px;}
+#scannerFilterBar{display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;}
+#scannerSectorFilterBar{margin-bottom:12px; max-width:320px;}
+#scannerSectorFilterBar .search-input{width:100%;}
 
 /* warning banner */
 .warning-banner{
@@ -1987,24 +2021,19 @@ footer{padding:26px 0 50px; text-align:center; color:var(--text-faint); font-siz
   <nav class="subnav no-print">
     <a href="#overview">Overview</a>
     <a href="#market-summary">Market Summary</a>
-    <a href="#breadth">Breadth</a>
+    <a href="#market-intelligence">Market Intelligence</a>
     <a href="#scanner">Scanner</a>
-    <a href="#gainers-losers">Gainers/Losers</a>
-    <a href="#volume">Volume</a>
-    <a href="#turnover">Turnover</a>
     <a href="#stock-ranking">Ranking</a>
-    <a href="#week52">52-Week</a>
     <a href="#sector-performance">Sector Performance</a>
     <a href="#sector-analysis">Sector Analysis</a>
     <a href="#insights">Insights</a>
-    <a href="#market-intelligence">Market Intelligence</a>
   </nav>
 
   <section id="chart-section">
     <h2>Market Performance</h2>
     <p class="section-desc" id="chartDaysDesc">NEPSE index over recent trading sessions. Hover any point for the index level and daily % change.</p>
     <div class="card"><div id="nepseChart" class="chart-box chart-box-lg no-zoom-chart"></div></div>
-    <div class="grid grid-3" style="margin-top:14px;">
+    <div class="grid grid-3" id="perfIndicatorsGrid" style="margin-top:14px;">
       <div class="card"><div class="lbl" style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;">Daily Volatility</div><div class="val" id="indVol" style="font-size:20px;font-weight:800;margin-top:6px;">-</div><div class="note" style="font-size:12px;color:var(--text-faint);">Std. deviation of daily % change</div></div>
       <div class="card"><div class="lbl" style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;">Average Daily Return</div><div class="val" id="indRet" style="font-size:20px;font-weight:800;margin-top:6px;">-</div><div class="note" style="font-size:12px;color:var(--text-faint);">Mean daily NEPSE % change</div></div>
       <div class="card"><div class="lbl" style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;">Average Intraday Range</div><div class="val" id="indRange" style="font-size:20px;font-weight:800;margin-top:6px;">-</div><div class="note" style="font-size:12px;color:var(--text-faint);">Average high-low range vs. open</div></div>
@@ -2015,53 +2044,26 @@ footer{padding:26px 0 50px; text-align:center; color:var(--text-faint); font-siz
     </div>
   </section>
 
-  <section id="breadth">
-    <h2>Market Breadth</h2>
-    <p class="section-desc">Advancing vs. declining, at both the stock level and the sector-index level.</p>
-    <div class="grid grid-2">
-      <div class="card">
-        <h3 style="margin-top:0;font-size:14px;">Stock Breadth (latest session)</h3>
-        <div id="stockBreadthChart" style="width:100%;height:220px;"></div>
-        <div class="grid grid-3" id="stockBreadthStats" style="margin-top:10px;"></div>
-      </div>
-      <div class="card">
-        <h3 style="margin-top:0;font-size:14px;">Sector Breadth (latest session)</h3>
-        <div id="sectorBreadthChart" style="width:100%;height:220px;"></div>
-        <div class="grid grid-3" id="sectorBreadthStats" style="margin-top:10px;"></div>
-      </div>
+  <section id="market-intelligence">
+    <h2>Market Intelligence</h2>
+    <p class="section-desc">Breadth, concentration and regime analytics beyond plain descriptive stats.</p>
+    <div class="grid grid-4" id="miGrid"></div>
+    <div class="card" style="margin-top:14px;">
+      <h3 style="margin-top:0;font-size:14px;">NEPSE vs. Moving Averages</h3>
+      <div id="miAveragesRoot"></div>
     </div>
   </section>
 
   <section id="scanner">
     <h2>Market Scanner</h2>
-    <p class="section-desc">Filter the full stock universe by activity signal.</p>
     <div id="scannerFilterBar" class="no-print"></div>
+    <div id="scannerSectorFilterBar" class="no-print">
+      <div class="symbol-autocomplete" data-role="sector-ac-wrap">
+        <input type="text" id="scannerSectorInput" class="search-input" placeholder="Filter by sector&hellip;" autocomplete="off">
+        <div class="ac-dropdown" id="scannerSectorDropdown" hidden></div>
+      </div>
+    </div>
     <div class="card"><div id="scannerTableRoot"></div></div>
-  </section>
-
-  <section id="gainers-losers">
-    <h2>Top Gainers &amp; Losers</h2>
-    <p class="section-desc">Top gaining and losing stocks for the latest available trading date. Scroll within each table to see more.</p>
-    <div class="card" style="margin-bottom:14px;">
-      <h3 style="margin-top:0;font-size:14px;color:var(--green);">Top Gainers</h3>
-      <div id="gainersTableRoot"></div>
-    </div>
-    <div class="card">
-      <h3 style="margin-top:0;font-size:14px;color:var(--red);">Top Losers</h3>
-      <div id="losersTableRoot"></div>
-    </div>
-  </section>
-
-  <section id="volume">
-    <h2>Top Volume</h2>
-    <p class="section-desc">Stocks with the highest traded volume on the latest session.</p>
-    <div class="card"><div id="volumeTableRoot"></div></div>
-  </section>
-
-  <section id="turnover">
-    <h2>Top Turnover</h2>
-    <p class="section-desc">Stocks with the highest traded turnover on the latest session.</p>
-    <div class="card"><div id="turnoverTableRoot"></div></div>
   </section>
 
   <section id="stock-ranking">
@@ -2070,23 +2072,10 @@ footer{padding:26px 0 50px; text-align:center; color:var(--text-faint); font-siz
     <div class="card"><div id="rankingTableRoot"></div></div>
   </section>
 
-  <section id="week52">
-    <h2>52-Week Analysis</h2>
-    <p class="section-desc">Stocks nearest their 52-week high and low, with position on the 52-week range. Scroll within each table to see more.</p>
-    <div class="card" style="margin-bottom:14px;">
-      <h3 style="margin-top:0;font-size:14px;">Nearing 52-Week High</h3>
-      <div id="week52HighRoot"></div>
-    </div>
-    <div class="card">
-      <h3 style="margin-top:0;font-size:14px;">Nearing 52-Week Low</h3>
-      <div id="week52LowRoot"></div>
-    </div>
-  </section>
-
   <section id="sector-performance">
     <h2>Sector Performance</h2>
     <p class="section-desc">All sectors ranked by latest-session % change.</p>
-    <div class="card"><div id="sectorHeatmapChart" style="width:100%;"></div></div>
+    <div class="card"><div id="sectorHeatmapTable"></div></div>
   </section>
 
   <section id="sector-analysis">
@@ -2101,16 +2090,6 @@ footer{padding:26px 0 50px; text-align:center; color:var(--text-faint); font-siz
     <p class="section-desc">Key observations from the latest session. Descriptive only &mdash; not investment advice.</p>
     <div id="sessionWarning"></div>
     <ul class="obs-list" id="obsList"></ul>
-  </section>
-
-  <section id="market-intelligence">
-    <h2>Market Intelligence</h2>
-    <p class="section-desc">Breadth, concentration and regime analytics beyond plain descriptive stats.</p>
-    <div class="grid grid-4" id="miGrid"></div>
-    <div class="card" style="margin-top:14px;">
-      <h3 style="margin-top:0;font-size:14px;">NEPSE vs. Moving Averages</h3>
-      <div id="miAveragesRoot"></div>
-    </div>
   </section>
 
 </main>
@@ -2333,27 +2312,6 @@ function drawLineChart(divId, dates, values, pct, opts){
   });
 }
 
-function drawHBarChart(divId, y, x, colors_, height){
-  registerChart(divId, ()=>{
-    const t = THEME_COLORS[currentTheme()];
-    const trace = { x:x, y:y, type:'bar', orientation:'h', marker:{color: colors_} };
-    const layout = baseLayout({
-      margin:{l:150,r:30,t:10,b:35},
-      yaxis:{gridcolor:t.grid, color:t.muted, automargin:true},
-      xaxis:{gridcolor:t.grid, color:t.muted, zeroline:true, zerolinecolor:t.grid}
-    });
-    document.getElementById(divId).style.height = (height || (Math.max(240, y.length*26+60))) + 'px';
-    Plotly.newPlot(divId, [trace], layout, PLOTLY_CONFIG);
-  });
-}
-
-function drawDonut(divId, labels, values, colors_){
-  registerChart(divId, ()=>{
-    const t = THEME_COLORS[currentTheme()];
-    const trace = { labels:labels, values:values, type:'pie', hole:0.62, marker:{colors:colors_}, textinfo:'value', textfont:{color:'#fff'} };
-    Plotly.newPlot(divId, [trace], baseLayout({margin:{l:10,r:10,t:10,b:10}, legend:{orientation:'h', font:{color:t.muted}}}), Object.assign({},PLOTLY_CONFIG,{displayModeBar:false}));
-  });
-}
 
 /* ---------------- header / meta ---------------- */
 function renderHeader(){
@@ -2437,25 +2395,15 @@ function renderMarketChart(){
   });
 }
 
-/* ---------------- breadth ---------------- */
-function breadthStatHtml(label, n, cls){
-  return `<div class="breadth-stat ${cls}"><div class="n">${n}</div><div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;">${label}</div></div>`;
-}
-function renderBreadth(){
-  const sb = DATA.sector_breadth, kb = DATA.stock_breadth;
-  drawDonut('stockBreadthChart', ['Advancing','Declining','Unchanged'], [kb.advancers, kb.decliners, kb.unchanged],
-    [THEME_COLORS[currentTheme()].green, THEME_COLORS[currentTheme()].red, THEME_COLORS[currentTheme()].muted]);
-  drawDonut('sectorBreadthChart', ['Advancing','Declining','Unchanged'], [sb.advancers, sb.decliners, sb.unchanged],
-    [THEME_COLORS[currentTheme()].green, THEME_COLORS[currentTheme()].red, THEME_COLORS[currentTheme()].muted]);
+/* ---------------- scanner: shared rank-table column/row helpers ----
+   (Top Gainers/Losers/Volume/Turnover/52-Week used to be their own
+   sections; they now live as tabs inside the Market Scanner, so the
+   report doesn't carry the same data twice. All go through DataTable
+   with a pageSize below their row count so the Page X of Y / prev-next
+   footer shows, same as the Scanner's signal tables. -------------- */
+const SCANNER_CURATED_PAGE_SIZE = 8;
 
-  document.getElementById('stockBreadthStats').innerHTML =
-    breadthStatHtml('Advancing', kb.advancers, 'adv') + breadthStatHtml('Declining', kb.decliners, 'dec') + breadthStatHtml('Unchanged', kb.unchanged, 'unc');
-  document.getElementById('sectorBreadthStats').innerHTML =
-    breadthStatHtml('Advancing', sb.advancers, 'adv') + breadthStatHtml('Declining', sb.decliners, 'dec') + breadthStatHtml('Unchanged', sb.unchanged, 'unc');
-}
-
-/* ---------------- gainers / losers ---------------- */
-function stockCols(valueLabel, valueFn){
+function stockCols(){
   return [
     {key:'rank', label:'#', num:true, text:r=>r.rank, sort:r=>r.rank},
     {key:'symbol', label:'Symbol', text:r=>`<b>${escapeHtml(r.symbol)}</b>`, sort:r=>r.symbol},
@@ -2466,18 +2414,11 @@ function stockCols(valueLabel, valueFn){
     {key:'trans', label:'Trans.', num:true, text:r=>fmtInt(r.trans), sort:r=>r.trans},
   ];
 }
-function renderGainersLosers(){
-  const opts = { pageSize: Math.max(20, DATA.gainers.length, DATA.losers.length), search:false, scrollY:'420px', columns: stockCols() };
-  DataTable(document.getElementById('gainersTableRoot'), Object.assign({}, opts, { rows: DATA.gainers }));
-  DataTable(document.getElementById('losersTableRoot'), Object.assign({}, opts, { rows: DATA.losers }));
+function renderRankTable(root, rows){
+  DataTable(root, { pageSize: SCANNER_CURATED_PAGE_SIZE, search:false, columns: stockCols(), rows: rows });
 }
-
-/* ---------------- volume / turnover ---------------- */
-function renderRanked(kind){
-  const rows = kind==='volume' ? DATA.top_volume : DATA.top_turnover;
-  const tableId = kind==='volume' ? 'volumeTableRoot' : 'turnoverTableRoot';
-
-  const cols = [
+function rankedValueCols(kind){
+  return [
     {key:'rank', label:'#', num:true, text:r=>r.rank, sort:r=>r.rank},
     {key:'symbol', label:'Symbol', text:r=>`<b>${escapeHtml(r.symbol)}</b>`, sort:r=>r.symbol},
     {key:'value', label: kind==='volume'?'Volume':'Turnover', num:true, text:r=> kind==='volume' ? fmtInt(r.value) : fmtMoney(r.value), sort:r=>r.value},
@@ -2487,39 +2428,120 @@ function renderRanked(kind){
       text:r=> kind==='volume' ? fmtMoney(r.turnover) : fmtInt(r.volume), sort:r=> kind==='volume'?r.turnover:r.volume},
     {key:'trans', label:'Trans.', num:true, text:r=>fmtInt(r.trans), sort:r=>r.trans},
   ];
-  DataTable(document.getElementById(tableId), { pageSize:10, search:true, columns:cols, rows: rows });
 }
-
-/* ---------------- 52-week analysis ---------------- */
-function week52Table(root, rows, label){
-  if(!rows.length){ root.innerHTML = '<div class="empty-note">No 52-week data available.</div>'; return; }
-  let html = '<div class="table-wrap"><table class="data-table"><thead><tr>' +
-    `<th>Symbol</th><th class="num">LTP</th><th>${label}</th><th class="num">% Chg.</th><th>Position</th></tr></thead><tbody>`;
-  rows.forEach(r=>{
-    let pos = null;
+function renderRankedValueTable(root, rows, kind){
+  DataTable(root, { pageSize: SCANNER_CURATED_PAGE_SIZE, search:false, columns: rankedValueCols(kind), rows: rows });
+}
+// kind: 'high' or 'low' -- controls both the column label and, importantly,
+// the +/- sign on the price-vs-52W column. A stock's distance from its
+// 52W HIGH is naturally positive when it's *below* the high (so that
+// reads as "-X%"); a stock's distance from its 52W LOW is naturally
+// positive when it's *above* the low (so that must read as "+X%").
+// Previously both tables used the same "-" for a positive distance,
+// which was correct for the High table but showed the wrong sign
+// (backwards) on the Low table.
+function week52Cols(kind){
+  const label = kind==='high' ? '52W High' : '52W Low';
+  function position(r){
     if(r.wk_high!==null && r.wk_low!==null && r.wk_high>r.wk_low && r.ltp!==null){
-      pos = Math.max(0, Math.min(100, (r.ltp - r.wk_low) / (r.wk_high - r.wk_low) * 100));
+      return Math.max(0, Math.min(100, (r.ltp - r.wk_low) / (r.wk_high - r.wk_low) * 100));
     }
-    const posBar = pos===null ? '\u2014' :
-      `<div class="pos-bar"><i style="left:calc(${pos}% - 1px);"></i></div>`;
-    html += `<tr><td><b>${escapeHtml(r.symbol)}</b></td><td class="num">${fmtNum(r.ltp)}</td>
-      <td class="num">${fmtNum(r.price)} (${r.distance>=0?'-':'+'}${fmtNum(Math.abs(r.distance),1)}%)</td>
-      <td class="num ${pctClass(r.pct)}">${fmtPct(r.pct)}</td><td>${posBar}</td></tr>`;
-  });
-  html += '</tbody></table></div>';
-  root.innerHTML = html;
+    return null;
+  }
+  return [
+    {key:'symbol', label:'Symbol', text:r=>`<b>${escapeHtml(r.symbol)}</b>`, sort:r=>r.symbol},
+    {key:'ltp', label:'LTP', num:true, text:r=>fmtNum(r.ltp), sort:r=>r.ltp},
+    {key:'price', label:label, num:true, text:r=>{
+        if(r.distance===null || r.distance===undefined) return '\u2014';
+        const sign = kind==='high' ? (r.distance>=0?'-':'+') : (r.distance>=0?'+':'-');
+        return `${fmtNum(r.price)} (${sign}${fmtNum(Math.abs(r.distance),1)}%)`;
+      }, sort:r=>r.distance},
+    {key:'pct', label:'% Chg.', num:true, text:r=>fmtPct(r.pct), sort:r=>r.pct, cellClass:r=>pctClass(r.pct)},
+    {key:'position', label:'Position', text:r=>{
+        const pos = position(r);
+        return pos===null ? '\u2014' : `<div class="pos-bar"><i style="left:calc(${pos}% - 1px);"></i></div>`;
+      }, sort:r=>position(r)},
+  ];
 }
-function renderWeek52(){
-  week52Table(document.getElementById('week52HighRoot'), DATA.week52.high, '52W High');
-  week52Table(document.getElementById('week52LowRoot'), DATA.week52.low, '52W Low');
+// Shared symbol-autocomplete search box, used everywhere in the Scanner
+// so every tab (All, signal filters, Near 52-Week High/Low) has the same
+// look and behavior instead of some tabs using the plain DataTable search
+// box and others using a dropdown. Suggestions narrow as you type; picking
+// one (or typing an exact match) filters the table down to that stock, and
+// clearing the box restores the full list. `renderTable(tableRoot, rows)`
+// is called to (re)draw the table itself for the current filtered set.
+function renderSymbolAutocomplete(root, rows, renderTable){
+  root.innerHTML = `
+    <div class="symbol-autocomplete" data-role="ac-wrap">
+      <input type="text" class="search-input" placeholder="Search symbol&hellip;" autocomplete="off" data-role="ac-input">
+      <div class="ac-dropdown" data-role="ac-dropdown" hidden></div>
+    </div>
+    <div data-role="ac-table-inner"></div>`;
+
+  const input = root.querySelector('[data-role="ac-input"]');
+  const dropdown = root.querySelector('[data-role="ac-dropdown"]');
+  const tableRoot = root.querySelector('[data-role="ac-table-inner"]');
+
+  function draw(filtered){ renderTable(tableRoot, filtered); }
+  function closeDropdown(){ dropdown.hidden = true; dropdown.innerHTML = ''; }
+  function matchesFor(q){ return rows.filter(r=>r.symbol.toLowerCase().includes(q)); }
+
+  draw(rows);
+
+  input.addEventListener('input', ()=>{
+    const q = input.value.trim().toLowerCase();
+    if(!q){ closeDropdown(); draw(rows); return; }
+    const matches = matchesFor(q);
+    const suggestions = matches.slice(0, 8);
+    dropdown.hidden = false;
+    dropdown.innerHTML = suggestions.length
+      ? suggestions.map(m=>`<div class="ac-item" data-symbol="${escapeHtml(m.symbol)}"><b>${escapeHtml(m.symbol)}</b><span class="ac-sector">${escapeHtml(m.sector||'')}</span></div>`).join('')
+      : `<div class="ac-empty">No matching symbol</div>`;
+    draw(matches);
+  });
+
+  dropdown.addEventListener('mousedown', e=>{
+    // mousedown (not click) so this fires before the input's blur handler closes the dropdown
+    const item = e.target.closest('.ac-item');
+    if(!item) return;
+    const sym = item.getAttribute('data-symbol');
+    input.value = sym;
+    closeDropdown();
+    draw(rows.filter(r=>r.symbol===sym));
+  });
+
+  input.addEventListener('focus', ()=>{ if(input.value.trim()) input.dispatchEvent(new Event('input')); });
+  input.addEventListener('blur', ()=> closeDropdown());
+}
+function renderWeek52Table(root, rows, kind){
+  if(!rows.length){ root.innerHTML = '<div class="empty-note">No 52-week data available.</div>'; return; }
+  renderSymbolAutocomplete(root, rows, (tableRoot, filtered)=>{
+    DataTable(tableRoot, { pageSize: SCANNER_CURATED_PAGE_SIZE, search:false, columns: week52Cols(kind), rows: filtered });
+  });
 }
 
-/* ---------------- sector performance heatmap ---------------- */
+
+/* ---------------- sector performance heatmap (color-graded table) ---------------- */
 function renderSectorHeatmap(){
-  const ranked = DATA.sector_breadth.ranked.slice().sort((a,b)=>a.pct-b.pct); // ascending for horizontal bar (top = highest)
-  const t = THEME_COLORS[currentTheme()];
-  const colors_ = ranked.map(r=> r.pct>=0 ? t.green : t.red);
-  drawHBarChart('sectorHeatmapChart', ranked.map(r=>r.sector), ranked.map(r=>r.pct), colors_, Math.max(280, ranked.length*30+60));
+  const ranked = DATA.sector_breadth.ranked.slice().sort((a,b)=>b.pct-a.pct); // descending, best first
+  const maxAbs = Math.max(1e-9, ...ranked.map(r=>Math.abs(r.pct)));
+  const rows = ranked.map((r,i)=>{
+    // Color intensity scales with the magnitude of the move relative to
+    // the largest move in today's sector list -- bigger move, deeper cell.
+    const alpha = 0.12 + 0.78 * (Math.abs(r.pct)/maxAbs);
+    const rgb = r.pct>=0 ? '25,135,84' : '192,57,43';
+    const textColor = alpha > 0.45 ? '#fff' : (r.pct>=0 ? 'var(--green)' : 'var(--red)');
+    return `<tr>
+      <td class="hm-rank">${i+1}</td>
+      <td class="hm-sector">${escapeHtml(r.sector)}</td>
+      <td class="hm-pct" style="background:rgba(${rgb},${alpha.toFixed(2)});color:${textColor};">${fmtPct(r.pct)}</td>
+    </tr>`;
+  }).join('');
+  document.getElementById('sectorHeatmapTable').innerHTML = `
+    <table class="heatmap-table">
+      <thead><tr><th>Rank</th><th>Sector</th><th>% Change</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>`;
 }
 
 /* ---------------- sector filter + detail sections ---------------- */
@@ -2558,7 +2580,8 @@ function renderSectorSections(){
         <div><span>Decliners</span><b class="neg">${s.decliners}</b></div>
         <div><span>Unchanged</span><b>${s.unchanged}</b></div>
       </div>
-      <div id="sectorChart_${s.key}" style="width:100%;height:260px;"></div>
+      <p class="section-desc" id="sectorChartDesc_${s.key}" style="margin:2px 0 8px;"></p>
+      <div id="sectorChart_${s.key}" style="width:100%;height:260px;" class="no-zoom-chart"></div>
       <div class="leader-line">
         ${s.leader_volume ? `Highest volume: <b>${escapeHtml(s.leader_volume.symbol)}</b> (${fmtInt(s.leader_volume.volume)} shares)` : ''}
         ${s.leader_turnover ? ` &nbsp;&middot;&nbsp; Highest turnover: <b>${escapeHtml(s.leader_turnover.symbol)}</b> (${fmtMoney(s.leader_turnover.turnover)})` : ''}
@@ -2569,7 +2592,16 @@ function renderSectorSections(){
   `).join('');
 
   DATA.sectors.forEach(s=>{
-    drawLineChart('sectorChart_'+s.key, s.chart.dates, s.chart.close, s.chart.pct);
+    // Same zoom-disabled / responsive-days behavior as the main NEPSE chart:
+    // 7 sessions on narrow/mobile screens, 15 on wider screens.
+    drawLineChart('sectorChart_'+s.key, s.chart.dates, s.chart.close, s.chart.pct, {
+      disableZoom:true,
+      responsiveDays:{ mobile:7, desktop:15 },
+      onDaysChange: n => {
+        const el = document.getElementById('sectorChartDesc_'+s.key);
+        if(el) el.textContent = `${s.name} index over the last ${n} trading session${n===1?'':'s'}.`;
+      }
+    });
     const moversRoot = document.getElementById('sectorMovers_'+s.key);
     if(!s.movers.length){
       moversRoot.innerHTML = '<div class="empty-note">No stock-level data available for this sector on the latest trading date.</div>';
@@ -2591,12 +2623,49 @@ function renderSectorSections(){
   });
 }
 
-/* ---------------- market scanner ---------------- */
-let scannerFilter = 'All';
+/* ---------------- market scanner ----------------
+   Two kinds of tabs share one table area:
+   - SCANNER_CURATED_TABS: every stock ranked by Gainers, Losers,
+     Volume, Turnover, or Near 52-Week High/Low, paginated 8 rows per
+     page -- these replace the old standalone sections and the raw
+     "Up"/"Down"/"Near 52W High/Low" full-list filters.
+   - everything else: the remaining Activity_Signal values (Strong Up,
+     Strong Down, Up/Down (Unconfirmed), High Volume, Neutral), which
+     still filter the full stock universe as before.
+------------------------------------------------------------------ */
+const SCANNER_CURATED_TABS = ['Top Gainers', 'Top Losers', 'Top Volume', 'Top Turnover', 'Near 52 Week High', 'Near 52 Week Low'];
+// Raw signals folded into the curated tabs above -- no longer shown
+// as their own full-list filter chip.
+const SCANNER_SIGNALS_HIDDEN = new Set(['Up', 'Down', 'Near 52 Week High', 'Near 52 Week Low']);
+
+let scannerTab = 'All';
+// Free-text sector filter, applied on top of whichever tab is active --
+// ranked tabs, signal tabs, and the 52-week watchlists all carry a
+// `sector` field on every row, so one substring check covers all of them.
+let scannerSectorQuery = '';
+function bySector(rows){
+  return scannerSectorQuery ? rows.filter(r => (r.sector||'').toLowerCase().includes(scannerSectorQuery)) : rows;
+}
+
 function refreshScanner(){
-  const rows = scannerFilter==='All' ? DATA.scanner_stocks : DATA.scanner_stocks.filter(r=>r.signal===scannerFilter);
-  DataTable(document.getElementById('scannerTableRoot'), {
-    pageSize:15, search:true,
+  const root = document.getElementById('scannerTableRoot');
+  if(scannerTab === 'Top Gainers') return renderRankTable(root, bySector(DATA.scanner_gainers));
+  if(scannerTab === 'Top Losers') return renderRankTable(root, bySector(DATA.scanner_losers));
+  if(scannerTab === 'Top Volume') return renderRankedValueTable(root, bySector(DATA.scanner_top_volume), 'volume');
+  if(scannerTab === 'Top Turnover') return renderRankedValueTable(root, bySector(DATA.scanner_top_turnover), 'turnover');
+  if(scannerTab === 'Near 52 Week High') return renderWeek52Table(root, bySector(DATA.scanner_week52.high), 'high');
+  if(scannerTab === 'Near 52 Week Low') return renderWeek52Table(root, bySector(DATA.scanner_week52.low), 'low');
+
+  const rows = bySector(scannerTab==='All' ? DATA.scanner_stocks : DATA.scanner_stocks.filter(r=>r.signal===scannerTab));
+  renderScannerAutocomplete(root, rows);
+}
+
+// Mode 1 of the Market Scanner search: the normal paginated, sortable,
+// multi-stock table (unchanged design/columns) -- shown whenever the
+// search box is empty.
+function renderScannerTable(root, rows){
+  DataTable(root, {
+    pageSize: SCANNER_CURATED_PAGE_SIZE, search:false,
     columns:[
       {key:'symbol', label:'Symbol', text:r=>`<b>${escapeHtml(r.symbol)}</b>${r.data_suspect?'<span class="data-suspect-flag" title="Turnover is inconsistent with Volume \u00d7 VWAP for this row">&#9888;</span>':''}`, sort:r=>r.symbol},
       {key:'sector', label:'Sector', text:r=>escapeHtml(r.sector), sort:r=>r.sector},
@@ -2612,18 +2681,159 @@ function refreshScanner(){
     rows: rows
   });
 }
+
+// Where the current LTP sits between the 52-week low (0%) and high (100%),
+// clamped to that range. Returns null when either bound is missing/invalid.
+function stockDetailsPosition(stock){
+  if(stock.wk_high===null||stock.wk_high===undefined||stock.wk_low===null||stock.wk_low===undefined||
+     stock.ltp===null||stock.ltp===undefined||stock.wk_high<=stock.wk_low){
+    return null;
+  }
+  const pos = (stock.ltp - stock.wk_low) / (stock.wk_high - stock.wk_low) * 100;
+  return Math.max(0, Math.min(100, pos));
+}
+function stockPositionLabel(pos){
+  if(pos===null) return '\u2014';
+  if(pos<=20) return 'Near 52-Week Low';
+  if(pos<=40) return 'Lower Range';
+  if(pos<=60) return 'Mid Range';
+  if(pos<=80) return 'Upper Range';
+  return 'Near 52-Week High';
+}
+// Mode 2 of the Market Scanner search: a single-script "Stock Details"
+// Key | Value table, shown once the search box resolves to exactly one
+// symbol. Built only from fields the Scanner already computes elsewhere
+// (same as its own columns, plus 52-week high/low and the derived
+// position) -- no new financial metrics are introduced.
+function renderStockDetails(root, stock){
+  const pos = stockDetailsPosition(stock);
+  const kv = [
+    ['Symbol', `<b>${escapeHtml(stock.symbol)}</b>`],
+    ['Sector', escapeHtml(stock.sector||'\u2014')],
+    ['LTP', fmtNum(stock.ltp)],
+    ['% Change', `<span class="${pctClass(stock.pct)}">${fmtPct(stock.pct)}</span>`],
+    ['Volume', fmtInt(stock.volume)],
+    ['Turnover', fmtMoney(stock.turnover)],
+    ['Vol. Ratio', (stock.volume_ratio!==null&&stock.volume_ratio!==undefined)?fmtNum(stock.volume_ratio,2)+'x':'\u2014'],
+    ['RSI(14)', (stock.rsi14!==null&&stock.rsi14!==undefined)?fmtNum(stock.rsi14,1):'\u2014'],
+    ['Score', (stock.opportunity_score!==null&&stock.opportunity_score!==undefined)?fmtNum(stock.opportunity_score,1):'\u2014'],
+    ['Signal', `<span style="font-size:11px;font-weight:700;">${escapeHtml(stock.signal)}</span>`],
+    ['52-Week High', fmtNum(stock.wk_high)],
+    ['52-Week Low', fmtNum(stock.wk_low)],
+    ['Current Stock Position', pos===null?'\u2014':`${fmtNum(pos,0)}% &mdash; ${stockPositionLabel(pos)}`],
+  ];
+  let html = `<div class="table-wrap"><table class="data-table stock-details-table">
+    <thead>
+      <tr><th colspan="2">Stock Details &mdash; ${escapeHtml(stock.symbol)}</th></tr>
+      <tr><th>Key</th><th>Value</th></tr>
+    </thead><tbody>`;
+  kv.forEach(([k,v])=>{ html += `<tr><td>${k}</td><td>${v}</td></tr>`; });
+  html += '</tbody></table></div>';
+  root.innerHTML = html;
+}
+// Market Scanner's own search box: doubles as a script lookup. An empty
+// query keeps the normal paginated multi-stock table (Mode 1); a query
+// that resolves to exactly one symbol (exact match, or a unique partial
+// match) swaps it for the single-script Stock Details table (Mode 2); a
+// query matching nothing shows "Script not found" -- unrelated stocks are
+// never shown while a specific symbol is being searched. Mirrors
+// renderSymbolAutocomplete's dropdown UI, but the two render targets
+// differ enough (table vs. key/value) that it isn't reused as-is.
+function renderScannerAutocomplete(root, rows){
+  root.innerHTML = `
+    <div class="symbol-autocomplete" data-role="ac-wrap">
+      <input type="text" class="search-input" placeholder="Search symbol&hellip;" autocomplete="off" data-role="ac-input">
+      <div class="ac-dropdown" data-role="ac-dropdown" hidden></div>
+    </div>
+    <div data-role="ac-table-inner"></div>`;
+
+  const input = root.querySelector('[data-role="ac-input"]');
+  const dropdown = root.querySelector('[data-role="ac-dropdown"]');
+  const tableRoot = root.querySelector('[data-role="ac-table-inner"]');
+
+  function closeDropdown(){ dropdown.hidden = true; dropdown.innerHTML = ''; }
+  function matchesFor(q){ return rows.filter(r=>r.symbol.toLowerCase().includes(q)); }
+
+  function draw(){
+    const q = input.value.trim().toLowerCase();
+    if(!q){ renderScannerTable(tableRoot, rows); return; }
+    const exact = rows.find(r=>r.symbol.toLowerCase()===q);
+    if(exact){ renderStockDetails(tableRoot, exact); return; }
+    const matches = matchesFor(q);
+    if(matches.length===1){ renderStockDetails(tableRoot, matches[0]); return; }
+    if(matches.length===0){ tableRoot.innerHTML = '<div class="empty-note">Script not found.</div>'; return; }
+    tableRoot.innerHTML = '<div class="empty-note">Multiple symbols match &mdash; keep typing or pick one below.</div>';
+  }
+
+  draw();
+
+  input.addEventListener('input', ()=>{
+    const q = input.value.trim().toLowerCase();
+    if(!q){ closeDropdown(); draw(); return; }
+    const matches = matchesFor(q);
+    const suggestions = matches.slice(0, 8);
+    dropdown.hidden = false;
+    dropdown.innerHTML = suggestions.length
+      ? suggestions.map(m=>`<div class="ac-item" data-symbol="${escapeHtml(m.symbol)}"><b>${escapeHtml(m.symbol)}</b><span class="ac-sector">${escapeHtml(m.sector||'')}</span></div>`).join('')
+      : `<div class="ac-empty">No matching symbol</div>`;
+    draw();
+  });
+
+  dropdown.addEventListener('mousedown', e=>{
+    // mousedown (not click) so this fires before the input's blur handler closes the dropdown
+    const item = e.target.closest('.ac-item');
+    if(!item) return;
+    const sym = item.getAttribute('data-symbol');
+    input.value = sym;
+    closeDropdown();
+    draw();
+  });
+
+  input.addEventListener('focus', ()=>{ if(input.value.trim()) input.dispatchEvent(new Event('input')); });
+  input.addEventListener('blur', ()=> closeDropdown());
+}
 function renderScanner(){
-  const signals = ['All', ...new Set(DATA.scanner_stocks.map(r=>r.signal))];
+  const remainingSignals = [...new Set(DATA.scanner_stocks.map(r=>r.signal))].filter(s=>!SCANNER_SIGNALS_HIDDEN.has(s));
+  const tabs = ['All', ...SCANNER_CURATED_TABS, ...remainingSignals];
   const bar = document.getElementById('scannerFilterBar');
-  bar.innerHTML = signals.map(s=>`<button class="chip-btn ${s==='All'?'active':''}" data-sig="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join('');
+  bar.innerHTML = tabs.map(s=>`<button class="chip-btn ${s==='All'?'active':''}" data-sig="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join('');
   bar.querySelectorAll('.chip-btn').forEach(btn=>{
     btn.addEventListener('click', ()=>{
       bar.querySelectorAll('.chip-btn').forEach(b=>b.classList.remove('active'));
       btn.classList.add('active');
-      scannerFilter = btn.getAttribute('data-sig');
+      scannerTab = btn.getAttribute('data-sig');
       refreshScanner();
     });
   });
+  const sectorInput = document.getElementById('scannerSectorInput');
+  const sectorDropdown = document.getElementById('scannerSectorDropdown');
+  const allSectors = [...new Set(DATA.scanner_stocks.map(r=>r.sector).filter(Boolean))].sort();
+
+  function closeSectorDropdown(){ sectorDropdown.hidden = true; sectorDropdown.innerHTML = ''; }
+
+  sectorInput.addEventListener('input', ()=>{
+    const q = sectorInput.value.trim().toLowerCase();
+    scannerSectorQuery = q;
+    if(!q){ closeSectorDropdown(); refreshScanner(); return; }
+    const suggestions = allSectors.filter(s=>s.toLowerCase().includes(q)).slice(0, 8);
+    sectorDropdown.hidden = false;
+    sectorDropdown.innerHTML = suggestions.length
+      ? suggestions.map(s=>`<div class="ac-item" data-sector="${escapeHtml(s)}"><b>${escapeHtml(s)}</b></div>`).join('')
+      : `<div class="ac-empty">No matching sector</div>`;
+    refreshScanner();
+  });
+  sectorDropdown.addEventListener('mousedown', e=>{
+    // mousedown (not click) so this fires before the input's blur handler closes the dropdown
+    const item = e.target.closest('.ac-item');
+    if(!item) return;
+    const sec = item.getAttribute('data-sector');
+    sectorInput.value = sec;
+    scannerSectorQuery = sec.toLowerCase();
+    closeSectorDropdown();
+    refreshScanner();
+  });
+  sectorInput.addEventListener('focus', ()=>{ if(sectorInput.value.trim()) sectorInput.dispatchEvent(new Event('input')); });
+  sectorInput.addEventListener('blur', ()=> closeSectorDropdown());
   refreshScanner();
 }
 
@@ -2773,11 +2983,6 @@ function boot(){
   safeCall(renderExec, 'renderExec');
   safeCall(renderMarketChart, 'renderMarketChart');
   safeCall(renderMarketIntelligence, 'renderMarketIntelligence');
-  safeCall(renderBreadth, 'renderBreadth');
-  safeCall(renderGainersLosers, 'renderGainersLosers');
-  safeCall(()=>renderRanked('volume'), 'renderRanked(volume)');
-  safeCall(()=>renderRanked('turnover'), 'renderRanked(turnover)');
-  safeCall(renderWeek52, 'renderWeek52');
   safeCall(renderStockRanking, 'renderStockRanking');
   safeCall(renderSectorHeatmap, 'renderSectorHeatmap');
   safeCall(renderSectorFilterBar, 'renderSectorFilterBar');

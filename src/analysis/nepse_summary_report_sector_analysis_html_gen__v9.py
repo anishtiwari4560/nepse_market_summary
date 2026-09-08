@@ -1,0 +1,3007 @@
+"""
+NEPSE Daily Summary Report
+Generates: YYYY-MM-DD-nepse_summary.html
+"""
+
+from pathlib import Path
+from datetime import date, datetime
+import re
+import json
+import difflib
+import numpy as np
+import pandas as pd
+
+# ============================================================
+# 1. Configuration
+# ============================================================
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+CSV_PATH = PROJECT_ROOT / "data" / "raw" / "market_summary" / "market_summary.csv"
+
+OUTPUT_DIR = PROJECT_ROOT / "reports"
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+TODAY = date.today()
+OUTPUT_HTML = OUTPUT_DIR / f"{TODAY:%Y-%m-%d}-nepse_summary.html"
+
+# ============================================================
+# ADDITIONAL SECTOR ANALYSIS
+# ------------------------------------------------------------
+# This section is added from sector_analysis.ipynb.
+# The original NEPSE summary-report logic above remains unchanged.
+# Each sector is reported separately; index level and % change are combined in one chart.
+# ============================================================
+SECTOR_CSV_PATH = PROJECT_ROOT / "data" / "raw" / "sector_summary" / "sector_data.csv"
+SECTOR_RECENT_DAYS = 7
+
+# ============================================================
+# TOP GAINERS / LOSERS ANALYSIS — from top_least.py
+# ------------------------------------------------------------
+# Uses the same historic stock-data source and logic as
+# top_least.py, but renders the results directly in the PDF.
+# ============================================================
+HISTORIC_STOCK_CSV_PATH = (
+    PROJECT_ROOT / "data" / "raw" / "historic_stock_data" / "historic_stock_data.csv"
+)
+TOP_ANALYSIS_DATES = 1
+
+# Market Performance chart / daily table: show at least this many of
+# the most recent trading sessions. If the dataset has more than this
+# many sessions available, all of it is still loaded into memory
+# (nepse_full) for the longer-horizon Market Intelligence averages
+# (5D/20D/60D) and technical indicators, but the chart/day-table
+# window itself is trimmed to the most recent MIN_CHART_DAYS sessions
+# so the chart stays readable. If fewer than MIN_CHART_DAYS sessions
+# exist, every available session is shown -- nothing is fabricated.
+MIN_CHART_DAYS = 20
+
+# The Market Scanner's Top Gainers/Losers/Volume/Turnover and Near
+# 52-Week High/Low tabs list every stock (not just a capped top-N) --
+# extract_gainers_losers/extract_top_ranked/extract_week52 all take an
+# optional row-limit "n" that defaults to None (no cap, full list).
+# The tabs paginate client-side instead, 8 rows per page.
+
+# Minimum look-back (trading days) needed before a given technical
+# indicator is considered reliable enough to compute/display.
+MIN_HISTORY_FOR = {
+    "sma20": 20, "sma50": 50, "rsi14": 15, "macd": 35,
+    "atr14": 15, "bbands": 20, "vol_avg20": 5,
+}
+
+# ============================================================
+# 2. Load data — same source used by the notebook
+# ============================================================
+if not CSV_PATH.exists():
+    raise FileNotFoundError(
+        f"CSV file not found: {CSV_PATH}\n"
+        "Expected: data\\raw\\market_summary\\market_summary.csv"
+    )
+
+df = pd.read_csv(CSV_PATH)
+df["Date"] = pd.to_datetime(df["Date"], format="mixed")
+df = df.sort_values("Date").drop_duplicates(subset=["Date"], keep="last")
+
+# Keep every session up to today -- this is the full history, used for
+# longer-horizon averages (5D/20D/60D) in Market Intelligence.
+nepse_full_df = df[df["Date"].dt.normalize() <= pd.Timestamp(TODAY)].copy()
+
+if nepse_full_df.empty:
+    raise ValueError("No NEPSE records found for the selected period.")
+
+# Market Performance chart / daily table window: the most recent
+# MIN_CHART_DAYS *trading* days actually present in the data (not a
+# calendar-day window, which silently drops sessions around holidays).
+# If fewer than MIN_CHART_DAYS sessions exist in the whole dataset,
+# every available session is used instead -- never fabricated.
+filtered_df = nepse_full_df.tail(MIN_CHART_DAYS).copy()
+
+nepse_full = nepse_full_df[
+    [
+        "Date",
+        "NEPSE_Open",
+        "NEPSE_High",
+        "NEPSE_Low",
+        "NEPSE_Turnover",
+        "NEPSE_Close",
+        "NEPSE_Pct Change",
+    ]
+].copy()
+
+nepse = filtered_df[
+    [
+        "Date",
+        "NEPSE_Open",
+        "NEPSE_High",
+        "NEPSE_Low",
+        "NEPSE_Turnover",
+        "NEPSE_Close",
+        "NEPSE_Pct Change",
+    ]
+].copy()
+
+nepse["Intraday_Range_%"] = (
+    (nepse["NEPSE_High"] - nepse["NEPSE_Low"])
+    / nepse["NEPSE_Open"]
+) * 100
+
+nepse["Intraday_Range_Points"] = (
+    nepse["NEPSE_High"] - nepse["NEPSE_Low"]
+)
+
+# Same derived columns on the full (untrimmed) history, needed for the
+# 5D/20D/60D comparisons and trend/regime read in Market Intelligence.
+nepse_full["Intraday_Range_%"] = (
+    (nepse_full["NEPSE_High"] - nepse_full["NEPSE_Low"]) / nepse_full["NEPSE_Open"]
+) * 100
+
+# Point change is the actual index movement reported by NEPSE: today's
+# close vs. the *previous session's* close (not Close - Open, which is
+# only the intraday move and understates/misstates the real point change,
+# e.g. showing 1.85 when the actual reported change was 18.8).
+# Computed on the full, ascending-sorted history first so the diff() is
+# correct even for the first row of the trimmed `nepse` window, then
+# copied across by Date -- never recomputed from Open on the trimmed slice.
+nepse_full["NEPSE_Point_Change"] = nepse_full["NEPSE_Close"].diff()
+
+nepse = nepse.merge(
+    nepse_full[["Date", "NEPSE_Point_Change"]],
+    on="Date",
+    how="left",
+)
+# Guard against an edge case where the very first available session in the
+# entire dataset falls inside the trimmed window (no prior close exists at
+# all) -- fall back to 0.0 rather than leaving/propagating a NaN into KPIs.
+nepse["NEPSE_Point_Change"] = nepse["NEPSE_Point_Change"].fillna(0.0)
+nepse_full["NEPSE_SMA5"] = nepse_full["NEPSE_Close"].rolling(5, min_periods=5).mean()
+nepse_full["NEPSE_SMA20"] = nepse_full["NEPSE_Close"].rolling(20, min_periods=20).mean()
+nepse_full["NEPSE_SMA60"] = nepse_full["NEPSE_Close"].rolling(60, min_periods=60).mean()
+nepse_full["NEPSE_Turnover_SMA5"] = nepse_full["NEPSE_Turnover"].rolling(5, min_periods=5).mean()
+nepse_full["NEPSE_Turnover_SMA20"] = nepse_full["NEPSE_Turnover"].rolling(20, min_periods=20).mean()
+nepse_full["NEPSE_Turnover_SMA60"] = nepse_full["NEPSE_Turnover"].rolling(60, min_periods=60).mean()
+nepse_full["NEPSE_Vol20"] = nepse_full["NEPSE_Pct Change"].rolling(20, min_periods=10).std()
+
+latest = nepse.iloc[-1]
+
+daily_volatility = nepse["NEPSE_Pct Change"].std()
+average_return = nepse["NEPSE_Pct Change"].mean()
+average_intraday_range = nepse["Intraday_Range_%"].mean()
+
+# ============================================================
+# 2.5 Chart rendering helpers (shared by NEPSE + sector charts)
+# ------------------------------------------------------------
+# Fixes:
+#   - trailing "Index"/"SubIndex" doubling in sector chart titles
+#   - first annotation overlapping the chart title (top margin)
+#   - consecutive annotations overlapping each other (auto-stagger)
+#   - directional shaded fill under the trend line
+# ============================================================
+
+_TRAILING_INDEX_RE = re.compile(r"\s*(sub\s*index|subindex|index)\s*$", re.IGNORECASE)
+
+
+def clean_index_title(name):
+    """Turn a raw sector/column name into a display title with any
+    trailing 'Index' / 'SubIndex' qualifier stripped, so callers can
+    safely append their own ' — ...' suffix without doubling the word
+    (e.g. avoids 'Development Bank Index Index')."""
+    display = str(name).replace("_", " ").strip()
+    display = _TRAILING_INDEX_RE.sub("", display).strip()
+    return display
+
+def money_bn(v):
+    return f"NPR {v / 1e9:.2f}B"
+
+
+# ============================================================
+# ADDITIONAL SECTOR ANALYSIS — from sector_analysis.ipynb
+# ============================================================
+
+def format_sector_turnover(value):
+    """Same compact turnover formatting used in sector_analysis.ipynb."""
+    if pd.isna(value):
+        return "-"
+    value = float(value)
+    if abs(value) >= 1_000_000_000:
+        return f"{value / 1_000_000_000:.2f}B"
+    if abs(value) >= 1_000_000:
+        return f"{value / 1_000_000:.2f}M"
+    if abs(value) >= 1_000:
+        return f"{value / 1_000:.2f}K"
+    return f"{value:.2f}"
+
+
+def load_sector_analysis_data():
+    """
+    Load the same sector source used by sector_analysis.ipynb.
+
+    This is intentionally separate from the existing market-summary
+    data-loading logic so the original report logic is not changed.
+    """
+    if not SECTOR_CSV_PATH.exists():
+        raise FileNotFoundError(
+            f"Sector CSV file not found: {SECTOR_CSV_PATH}\n"
+            "Expected: data\\raw\\sector_summary\\sector_data.csv"
+        )
+
+    sector_df = pd.read_csv(SECTOR_CSV_PATH)
+    sector_df["Date"] = pd.to_datetime(
+        sector_df["Date"],
+        format="mixed"
+    )
+    sector_df = sector_df.sort_values("Date").reset_index(drop=True)
+
+    sector_names = [
+        col.replace("_Open", "")
+        for col in sector_df.columns
+        if col.endswith("_Open")
+    ]
+
+    # Same idea as sector_analysis.ipynb: use the latest available
+    # market rows rather than combining sectors.
+    sector_df = sector_df.tail(SECTOR_RECENT_DAYS).copy()
+
+    return sector_df, sector_names
+
+
+def compute_sector_breadth(sector_data, sector_names):
+    """
+    Item 7/8 helper: latest-session % change per sector, plus overall
+    advancers/decliners/unchanged counts across all sectors — used for
+    the page-1 market-breadth summary and the sector heatmap/ranked
+    list at the start of the Sector Analysis section.
+    """
+    if sector_data.empty:
+        return {"advancers": 0, "decliners": 0, "unchanged": 0, "ranked": []}
+
+    latest_row = sector_data.iloc[-1]
+    ranked = []
+    for sector in sector_names:
+        col = f"{sector}_Pct_Change"
+        if col not in sector_data.columns:
+            continue
+        val = pd.to_numeric(latest_row.get(col), errors="coerce")
+        if pd.notna(val):
+            ranked.append((sector, float(val)))
+
+    advancers = sum(1 for _, v in ranked if v > 0)
+    decliners = sum(1 for _, v in ranked if v < 0)
+    unchanged = sum(1 for _, v in ranked if v == 0)
+    ranked.sort(key=lambda item: item[1], reverse=True)
+
+    return {
+        "advancers": advancers,
+        "decliners": decliners,
+        "unchanged": unchanged,
+        "ranked": ranked,
+    }
+# ============================================================
+# STOCK-LEVEL MARKET BREADTH
+# ------------------------------------------------------------
+# Advancers / decliners / unchanged counts among the individual
+# stocks on the latest trading date — distinct from the sector-index
+# breadth on page 1 (which counts how many of the 13 sector indices
+# rose/fell). Shown as a stat card directly above every Top Gainers &
+# Losers section, market-wide and per sector, with the leading
+# advancing/declining script (symbol) called out in each chip. A
+# styled "no data" card (same footprint) is used instead when a
+# sector has no matching stock-level rows, so every sector page keeps
+# the same look rather than only some sectors showing a card.
+# ============================================================
+def compute_stock_breadth(day_df, pct_col="Pct Change", symbol_col="Symbol"):
+    """Advancing / declining / unchanged stock counts for one
+    trading day's stock-level rows, plus the top-moving script (symbol)
+    on each side."""
+    df = day_df.copy()
+    df[pct_col] = pd.to_numeric(df[pct_col], errors="coerce")
+    df = df.dropna(subset=[pct_col])
+
+    gainers = df[df[pct_col] > 0]
+    losers = df[df[pct_col] < 0]
+    unchanged = df[df[pct_col] == 0]
+
+    top_advancer = None
+    if not gainers.empty and symbol_col in gainers.columns:
+        row = gainers.loc[gainers[pct_col].idxmax()]
+        top_advancer = (str(row[symbol_col]), float(row[pct_col]))
+
+    top_decliner = None
+    if not losers.empty and symbol_col in losers.columns:
+        row = losers.loc[losers[pct_col].idxmin()]
+        top_decliner = (str(row[symbol_col]), float(row[pct_col]))
+
+    return {
+        "advancers": len(gainers),
+        "decliners": len(losers),
+        "unchanged": len(unchanged),
+        "total": len(df),
+        "top_advancer": top_advancer,
+        "top_decliner": top_decliner,
+    }
+
+
+# ============================================================
+# TOP GAINERS / LOSERS — PDF TABLE FUNCTIONS
+# ------------------------------------------------------------
+# Column handling fix:
+# The previous version dropped LTP, VWAP, Trans., Range %, and
+# 52 Weeks High/Low at load time -- before any of the report's
+# analytical sections could use them. Nothing downstream ever
+# referenced those columns after the drop, so this was silent data
+# loss. Only genuinely low-value columns are dropped now (S.No,
+# Conf. -- confirmed to be an unrelated confidence score, Close -
+# LTP / Close - LTP %, 120/180 Days, Range, a stray lowercase
+# "date" duplicate). LTP/VWAP/Trans./Range %/52-week fields are
+# kept in the working DataFrame; whether they're *displayed* is a
+# per-table decision made in the table-building functions below,
+# not at load time.
+#
+# Volume Ratio fix:
+# Volume Ratio (today's volume vs. a 20-day average) needs more
+# than the 7-day display window to mean anything. This version
+# computes the rolling 20-day average volume per symbol from the
+# FULL historic file first, and only trims to the display window
+# afterward -- so it's a genuine 20-session average, not an
+# artifact of whatever window the report happens to display.
+# ============================================================
+
+_STOCK_COLUMNS_TO_DROP = [
+    "S.No", "Conf.", "Close - LTP", "Close - LTP %",
+    "120 Days", "180 Days", "date",
+]
+# "Range" (intraday High-Low, when the source file has it) is kept --
+# it's the input ATR needs. It is a per-table display decision, same
+# as the other columns kept here.
+
+
+def _compute_stock_derived_metrics(stock_df):
+    """Add LTP vs VWAP %, Volume Ratio (20-day), 52W Position %, and
+    a non-advisory Activity Signal to the full (untrimmed) stock
+    history. Must run before the frame is trimmed to the display
+    window so Volume Ratio has real history to average over."""
+    df = stock_df.sort_values(["Symbol", "Date"]).copy()
+
+    ltp = pd.to_numeric(df.get("LTP"), errors="coerce")
+    vwap = pd.to_numeric(df.get("VWAP"), errors="coerce")
+    vol = pd.to_numeric(df.get("Vol"), errors="coerce")
+    wk_high = pd.to_numeric(df.get("52 Weeks High"), errors="coerce")
+    wk_low = pd.to_numeric(df.get("52 Weeks Low"), errors="coerce")
+
+    # LTP vs VWAP % -- guard against zero/NaN VWAP.
+    df["LTP_vs_VWAP_Pct"] = np.where(
+        vwap.notna() & (vwap != 0) & ltp.notna(),
+        (ltp - vwap) / vwap * 100,
+        np.nan,
+    )
+
+    # 20-day average volume per symbol, computed on full history so
+    # it's a genuine trailing 20-session window, not an artifact of
+    # whatever display window the caller later trims to.
+    if "Vol" in df.columns:
+        df["Avg_Volume_20D"] = (
+            pd.to_numeric(df["Vol"], errors="coerce")
+            .groupby(df["Symbol"])
+            .transform(lambda s: s.rolling(20, min_periods=5).mean())
+        )
+        df["Volume_Ratio"] = np.where(
+            df["Avg_Volume_20D"].notna() & (df["Avg_Volume_20D"] != 0) & vol.notna(),
+            vol / df["Avg_Volume_20D"],
+            np.nan,
+        )
+    else:
+        df["Avg_Volume_20D"] = np.nan
+        df["Volume_Ratio"] = np.nan
+
+    # 52W Position % -- guard against a zero/NaN 52-week range.
+    wk_range = wk_high - wk_low
+    df["Week52_Position_Pct"] = np.where(
+        wk_high.notna() & wk_low.notna() & (wk_range != 0) & ltp.notna(),
+        (ltp - wk_low) / wk_range * 100,
+        np.nan,
+    )
+
+    # Distance from 52W High/Low % -- how far the current price sits
+    # below the 52-week high, and above the 52-week low. Used directly
+    # (as raw %, folded with the actual price) in the dedicated
+    # 52-Week Distance Analysis section and shown as raw price levels
+    # in the sector Top Movers table.
+    df["Distance_From_High_Pct"] = np.where(
+        wk_high.notna() & (wk_high != 0) & ltp.notna(),
+        (wk_high - ltp) / wk_high * 100,
+        np.nan,
+    )
+    df["Distance_From_Low_Pct"] = np.where(
+        wk_low.notna() & (wk_low != 0) & ltp.notna(),
+        (ltp - wk_low) / wk_low * 100,
+        np.nan,
+    )
+
+    def _position_label(row):
+        pos = row["Week52_Position_Pct"]
+        if pd.isna(pos):
+            return "—"
+        if pos >= 80:
+            dist = row["Distance_From_High_Pct"]
+            return f"Near High (-{dist:.0f}%)" if pd.notna(dist) else "Near High"
+        if pos <= 20:
+            dist = row["Distance_From_Low_Pct"]
+            return f"Near Low (+{dist:.0f}%)" if pd.notna(dist) else "Near Low"
+        return f"Mid ({pos:.0f}%)"
+
+    df["Week52_Position_Label"] = df.apply(_position_label, axis=1)
+
+    # ------------------------------------------------------------
+    # Rule-based Activity Signal (Market Scanner improvements, #3).
+    # Analytical labels only -- never "Buy"/"Sell".
+    #
+    # A pure price move is NOT enough for a "Strong Up/Down" label:
+    # it also needs (a) genuine liquidity on the day (turnover and
+    # transaction count clear the market-wide session median -- so
+    # the bar moves with how active the market was that day, not a
+    # fixed number that's meaningless across very different trading
+    # days) and (b) volume confirmation (today's volume is
+    # meaningfully above its own 20-day average). Without both, a
+    # big % move on a handful of trades is labeled a softer
+    # "Up (Unconfirmed)"/"Down (Unconfirmed)" instead.
+    # "High Volume" is volume relative to the stock's OWN 20-day
+    # average (Volume_Ratio), never an absolute share count.
+    # ------------------------------------------------------------
+    pct_change = pd.to_numeric(df.get("Diff %"), errors="coerce")
+    turnover = pd.to_numeric(df.get("Turnover"), errors="coerce")
+    trans = pd.to_numeric(df.get("Trans."), errors="coerce")
+    vwap_dev = df["LTP_vs_VWAP_Pct"]
+
+    # Liquidity floor is data-driven (session median), computed once
+    # per trading date so it adapts to that day's overall activity
+    # rather than a hard-coded NPR figure that would go stale.
+    med_turnover_by_date = turnover.groupby(df["Date"]).transform("median")
+    med_trans_by_date = trans.groupby(df["Date"]).transform("median")
+
+    signal_input = pd.DataFrame({
+        "_pct": pct_change,
+        "Volume_Ratio": df["Volume_Ratio"],
+        "Week52_Position_Pct": df["Week52_Position_Pct"],
+        "_turnover": turnover,
+        "_trans": trans,
+        "_med_turnover": med_turnover_by_date,
+        "_med_trans": med_trans_by_date,
+        "_vwap_dev": vwap_dev,
+    })
+
+    def _signal(row):
+        pct = row["_pct"]
+        vr = row["Volume_Ratio"]
+        wk_pos = row["Week52_Position_Pct"]
+
+        has_liquidity = (
+            pd.notna(row["_turnover"]) and pd.notna(row["_med_turnover"])
+            and pd.notna(row["_trans"]) and pd.notna(row["_med_trans"])
+            and row["_turnover"] >= row["_med_turnover"]
+            and row["_trans"] >= row["_med_trans"]
+        )
+        has_volume_confirmation = pd.notna(vr) and vr >= 1.5
+
+        if pd.notna(wk_pos) and wk_pos >= 95:
+            return "Near 52 Week High"
+        if pd.notna(wk_pos) and wk_pos <= 5:
+            return "Near 52 Week Low"
+        if pd.notna(vr) and vr >= 2.0 and has_liquidity:
+            return "High Volume"
+        if pd.notna(pct) and pct >= 4:
+            if has_liquidity and has_volume_confirmation:
+                return "Strong Up"
+            return "Up (Unconfirmed)"
+        if pd.notna(pct) and pct <= -4:
+            if has_liquidity and has_volume_confirmation:
+                return "Strong Down"
+            return "Down (Unconfirmed)"
+        if pd.notna(pct) and pct > 0:
+            return "Up"
+        if pd.notna(pct) and pct < 0:
+            return "Down"
+        return "Neutral"
+
+    df["Activity_Signal"] = signal_input.apply(_signal, axis=1)
+
+    return df
+# ============================================================
+# DATA QUALITY
+# ------------------------------------------------------------
+# - _clean_numeric_nonneg: volume/turnover/transaction counts can
+#   never legitimately be negative; a negative value is bad data,
+#   not a real observation, so it's converted to NaN (unavailable)
+#   rather than displayed or fed into rankings/averages.
+# - _validate_stock_consistency: cross-checks Turnover against
+#   Vol * VWAP (the two are definitionally related -- turnover is
+#   money traded, volume*price is money traded) and flags rows where
+#   they diverge far beyond what rounding/multi-price-level trading
+#   would explain. Flagged rows are kept (so the stock still shows
+#   up everywhere) but marked so the UI can note the figures are
+#   unverified rather than silently trusting them.
+# - _standardize_sector_label: collapses spelling/case/whitespace
+#   variants of the same sector into one canonical label (using the
+#   same order/stopword/plural-insensitive matching as the
+#   sector_data.csv <-> historic_stock_data.csv matcher below), and
+#   normalizes every flavor of "no sector on file" to a single
+#   "Unknown" bucket instead of leaving it fragmented.
+# ============================================================
+def _clean_numeric_nonneg(series):
+    s = pd.to_numeric(series, errors="coerce")
+    return s.mask(s < 0)
+
+
+_UNKNOWN_SECTOR_TOKENS = {"", "unknown", "na", "n a", "none", "nan", "-", "null"}
+
+
+def _standardize_sector_label(raw_value, canonical_labels):
+    """Map a raw sector string to a canonical label using the same
+    normalized-token matching used for the sector_data.csv <->
+    historic_stock_data.csv matcher, so 'baking', 'Banking ', and
+    'BANKING' all collapse to one canonical 'Banking' bucket instead
+    of appearing as separate/",Unknown" sectors."""
+    text = str(raw_value).strip()
+    if _normalize_sector_name(text) in {_normalize_sector_name(t) for t in _UNKNOWN_SECTOR_TOKENS if t}:
+        return "Unknown"
+    if not text or text.lower() in _UNKNOWN_SECTOR_TOKENS:
+        return "Unknown"
+
+    target_norm = _normalize_sector_name(text)
+    for label in canonical_labels:
+        if _normalize_sector_name(label) == target_norm:
+            return label
+
+    target_tokens = set(_sector_tokens(text))
+    best_label, best_score = None, 0.0
+    for label in canonical_labels:
+        cand_tokens = set(_sector_tokens(label))
+        if not _containment_match(target_tokens, cand_tokens):
+            continue
+        union = target_tokens | cand_tokens
+        score = len(target_tokens & cand_tokens) / len(union) if union else 0.0
+        if score > best_score:
+            best_label, best_score = label, score
+    if best_label is not None and best_score >= 0.4:
+        return best_label
+
+    # Conservative character-level fallback for near-miss spellings
+    # (e.g. "Baking" -> "Banking") that the token-based tiers above
+    # can't catch because there's only one token to compare. A high
+    # cutoff plus the same negation-word guard keeps this from ever
+    # merging genuinely different sectors like "Life Insurance" and
+    # "Non-Life Insurance".
+    close = difflib.get_close_matches(target_norm, [
+        _normalize_sector_name(l) for l in canonical_labels
+    ], n=1, cutoff=0.82)
+    if close:
+        for label in canonical_labels:
+            if _normalize_sector_name(label) == close[0]:
+                cand_tokens = set(_sector_tokens(label))
+                if not ((target_tokens - cand_tokens) | (cand_tokens - target_tokens)) & _SECTOR_NEGATION_WORDS:
+                    return label
+
+    # No confident canonical match -- keep the original text, just
+    # title-cased/trimmed for display consistency, rather than
+    # forcing it into "Unknown" or an unrelated sector.
+    return text.title()
+
+
+def _validate_stock_consistency(df):
+    """Flag (not drop) rows where Turnover is wildly inconsistent
+    with Vol * VWAP. A generous 35% tolerance accounts for
+    intraday multi-price-level trading; anything beyond that is
+    more likely a data-entry problem than genuine market activity."""
+    vol = pd.to_numeric(df.get("Vol"), errors="coerce")
+    vwap = pd.to_numeric(df.get("VWAP"), errors="coerce")
+    turnover = pd.to_numeric(df.get("Turnover"), errors="coerce")
+    implied = vol * vwap
+    with np.errstate(divide="ignore", invalid="ignore"):
+        rel_diff = np.where(
+            (implied.notna()) & (implied != 0) & turnover.notna(),
+            np.abs(turnover - implied) / implied,
+            np.nan,
+        )
+    df["Data_Suspect"] = pd.Series(rel_diff, index=df.index) > 0.35
+    return df
+
+
+def load_top_gainer_loser_data(canonical_sector_labels=None):
+    """Load and prepare stock-level data for the Top Gainers/Losers,
+    Top Volume, Top Turnover, and stock-breadth sections."""
+    if not HISTORIC_STOCK_CSV_PATH.exists():
+        raise FileNotFoundError(
+            f"Historic stock CSV file not found: {HISTORIC_STOCK_CSV_PATH}\n"
+            "Expected: data\\raw\\historic_stock_data\\historic_stock_data.csv"
+        )
+
+    stock_df = pd.read_csv(HISTORIC_STOCK_CSV_PATH)
+
+    stock_df["Date"] = pd.to_datetime(
+        stock_df["Date"],
+        format="mixed",
+        errors="coerce",
+    )
+    stock_df = stock_df.dropna(subset=["Date"])
+
+    today = pd.Timestamp.today().normalize()
+
+    stock_df = stock_df[
+        stock_df["Date"].dt.normalize() <= today
+    ].copy()
+
+    stock_df = stock_df.drop(columns=_STOCK_COLUMNS_TO_DROP, errors="ignore")
+
+    # Data-quality pass: negative volume/turnover/transaction counts
+    # are not valid observations -- treat as unavailable, not zero.
+    for col in ("Vol", "Turnover", "Trans."):
+        if col in stock_df.columns:
+            stock_df[col] = _clean_numeric_nonneg(stock_df[col])
+    if "52 Weeks High" in stock_df.columns and "52 Weeks Low" in stock_df.columns:
+        hi = pd.to_numeric(stock_df["52 Weeks High"], errors="coerce")
+        lo = pd.to_numeric(stock_df["52 Weeks Low"], errors="coerce")
+        swapped = hi < lo
+        stock_df.loc[swapped, ["52 Weeks High", "52 Weeks Low"]] = stock_df.loc[
+            swapped, ["52 Weeks Low", "52 Weeks High"]
+        ].values
+
+    stock_df = _validate_stock_consistency(stock_df)
+
+    # Sector-label standardization: collapse spelling/case variants
+    # and fold every "no sector on file" spelling into one "Unknown".
+    if "sector" in stock_df.columns:
+        canonical = canonical_sector_labels or []
+        raw_values = stock_df["sector"].astype(str).str.strip().unique().tolist()
+        label_map = {v: _standardize_sector_label(v, canonical) for v in raw_values}
+        stock_df["sector"] = stock_df["sector"].astype(str).str.strip().map(label_map)
+
+    # Derived metrics need real trailing volume/52-week history, so
+    # they're computed on the FULL loaded history before the frame
+    # is trimmed to the display window below.
+    stock_df = _compute_stock_derived_metrics(stock_df)
+
+    latest_7_dates = (
+        stock_df["Date"]
+        .dt.normalize()
+        .drop_duplicates()
+        .nlargest(7)
+    )
+
+    filtered_stock_df = stock_df[
+        stock_df["Date"].dt.normalize().isin(latest_7_dates)
+    ].copy()
+
+    filtered_stock_df = filtered_stock_df.sort_values(
+        by="Date",
+        ascending=False,
+    )
+
+    # Same calculation as top_least.py.
+    filtered_stock_df["Pct Change"] = filtered_stock_df["Diff %"]
+
+    latest_dates = sorted(filtered_stock_df["Date"].unique())[-TOP_ANALYSIS_DATES:]
+
+    # Full (untrimmed, but sector-standardized/validated) history is
+    # also returned -- needed for per-symbol technical indicators
+    # (SMA/RSI/MACD/ATR/Bollinger Bands), which require more lookback
+    # than the 7-day display window keeps.
+    return filtered_stock_df, latest_dates, stock_df
+
+
+# Column configs for the single full-width Top Volume / Top Turnover
+# tables. Each entry: (header, cell-formatter). "value" is always the
+# ranking metric itself (Volume or Turnover); the other columns give
+# context (price move, price level, transaction count) without
+# excluding non-mover stocks the way an old gainer/loser-only split
+# used to.
+_RANKED_TABLE_COLUMNS = {
+    "volume": {
+        "sort_col": "Vol",
+        "ascending": False,
+        "heading_value": "Volume",
+        "columns": [
+            ("Symbol", "Symbol", lambda v: str(v)),
+            ("Volume", "Vol", lambda v: f"{float(v):,.0f}" if pd.notna(v) else "—"),
+            ("% Chg.", "Pct Change", lambda v: f"{float(v):+.2f}%" if pd.notna(v) else "—"),
+            ("LTP", "LTP", lambda v: f"{float(v):,.2f}" if pd.notna(v) else "—"),
+            ("Turnover", "Turnover", lambda v: format_sector_turnover(v)),
+            ("Trans.", "Trans.", lambda v: f"{int(v):,}" if pd.notna(v) else "—"),
+        ],
+        "widths": [10, 24, 30, 24, 24, 30, 26],
+    },
+    "turnover": {
+        "sort_col": "Turnover",
+        "ascending": False,
+        "heading_value": "Turnover",
+        "columns": [
+            ("Symbol", "Symbol", lambda v: str(v)),
+            ("Turnover", "Turnover", lambda v: format_sector_turnover(v)),
+            ("% Chg.", "Pct Change", lambda v: f"{float(v):+.2f}%" if pd.notna(v) else "—"),
+            ("Volume", "Vol", lambda v: f"{float(v):,.0f}" if pd.notna(v) else "—"),
+            ("Trans.", "Trans.", lambda v: f"{int(v):,}" if pd.notna(v) else "—"),
+        ],
+        "widths": [10, 24, 34, 24, 34, 30],
+    },
+}
+
+
+def build_stock_observations(stock_df, latest_dates):
+    """
+    Data-driven, factual bullets for the latest trading date, drawn
+    from historic_stock_data.csv's derived metrics (Volume Ratio,
+    52W Position %). Market-wide only -- not repeated per sector, to
+    avoid bloating all 13 sector pages with the same kind of note.
+    Purely descriptive; no investment advice.
+    """
+    if not latest_dates:
+        return []
+
+    latest_day_df = stock_df[stock_df["Date"] == latest_dates[-1]].copy()
+    if latest_day_df.empty:
+        return []
+
+    bullets = []
+
+    vol_df = latest_day_df.dropna(subset=["Vol"])
+    if not vol_df.empty:
+        top_vol = vol_df.loc[pd.to_numeric(vol_df["Vol"], errors="coerce").idxmax()]
+        bullets.append(
+            f"The highest-volume stock was {top_vol['Symbol']} with "
+            f"{float(top_vol['Vol']):,.0f} shares traded."
+        )
+
+    turnover_df = latest_day_df.dropna(subset=["Turnover"])
+    if not turnover_df.empty:
+        top_turnover = turnover_df.loc[pd.to_numeric(turnover_df["Turnover"], errors="coerce").idxmax()]
+        bullets.append(
+            f"The highest-turnover stock was {top_turnover['Symbol']} at "
+            f"{format_sector_turnover(top_turnover['Turnover'])}."
+        )
+
+    if "Volume_Ratio" in latest_day_df.columns:
+        unusual = latest_day_df[pd.to_numeric(latest_day_df["Volume_Ratio"], errors="coerce") >= 2.0]
+        if not unusual.empty:
+            symbols = ", ".join(sorted(unusual["Symbol"].astype(str).unique())[:8])
+            more = "" if len(unusual["Symbol"].unique()) <= 8 else ", among others"
+            bullets.append(
+                f"Unusually high volume (2x+ the 20-day average) was observed in "
+                f"{symbols}{more}."
+            )
+
+    # Near-52-week-high/low stocks are NOT repeated here as a bullet
+    # list -- they get their own dedicated, compact "52-Week Distance
+    # Analysis" section (build_52week_distance_section) right after
+    # this Key Observations block, so the same information isn't
+    # shown twice in two different formats.
+
+    return bullets
+
+
+# ============================================================
+# SECTOR NAME MATCHING
+# ------------------------------------------------------------
+# sector_data.csv column names (e.g. "Non_Life_Insurance",
+# "Development_Bank") and the free-text "sector" column in
+# historic_stock_data.csv (e.g. "Non-Life Insurance",
+# "Development Bank", "Other", "Hotel and Tourism") are two
+# independently-maintained naming schemes. sector_data.csv columns
+# tend to carry the full official sub-index name (word order,
+# "and"/"&", a trailing "Index" qualifier — e.g. "Banking Index",
+# "Manufacturing And Processing"), while historic_stock_data.csv's
+# "sector" column uses the short form ("Banking", "Manufacturing").
+# The old logic only stripped non-alphanumeric characters, which
+# fails on any of that: word order, stopwords, a boilerplate
+# "Index" suffix, a plural ("Other" vs "Others"), or one side
+# simply having an extra qualifying word. This block replaces that
+# logic with normalization that is order/stopword/plural-insensitive,
+# plus a token-containment tier for one-sided extra words, plus a
+# fuzzy fallback — and a printed diagnostic any time a sector still
+# can't be resolved, so a genuine data gap stays visible instead of
+# silently producing an empty table.
+# ============================================================
+_SECTOR_STOPWORDS = {"and", "the", "of", "&", "index", "subindex", "sub"}
+
+# Words whose presence on only one side must NOT be waved through by
+# the containment tier below — "Life Insurance" and "Non-Life
+# Insurance" differ by exactly one word ("non") and are genuinely
+# different sectors, so containment matching must never bridge them.
+_SECTOR_NEGATION_WORDS = {"non", "not"}
+
+# Manual overrides: map a sector_data.csv-side name (as it will
+# appear once the "_Open" suffix is stripped) directly to the
+# exact label used in historic_stock_data.csv's "sector" column.
+# Add an entry here if a sector still fails to match after the
+# normalized/containment/fuzzy passes below — this always wins
+# immediately.
+SECTOR_NAME_ALIASES = {
+    # "Non_Life_Insurance": "Non-Life Insurance",
+    # "Others": "Other",
+    # "Hotels_Tourism": "Hotel and Tourism",
+}
+
+
+def _sector_tokens(name):
+    """Lowercase, drop punctuation/stopwords, fold simple plurals.
+    Returns the list of remaining words (unsorted)."""
+    name = str(name).strip().lower()
+    name = name.replace("&", " and ")
+    name = re.sub(r"[_\-]+", " ", name)
+    name = re.sub(r"[^a-z0-9\s]", "", name)
+    words = [w for w in name.split() if w not in _SECTOR_STOPWORDS]
+    words = [w[:-1] if w.endswith("s") and len(w) > 3 else w for w in words]
+    return words
+
+
+def _normalize_sector_name(name):
+    """Word-order-independent normalized form, for exact comparison
+    after tokenizing (see _sector_tokens)."""
+    return " ".join(sorted(_sector_tokens(name)))
+
+
+def _containment_match(target_words, candidate_words):
+    """True if the smaller token set is fully contained in the
+    larger one and the two sets don't differ by a negation word
+    (so 'Manufacturing' <-> 'Manufacturing Processing' is allowed,
+    but 'Life Insurance' <-> 'Non-Life Insurance' is not)."""
+    if not target_words or not candidate_words:
+        return False
+    smaller, larger = (
+        (target_words, candidate_words)
+        if len(target_words) <= len(candidate_words)
+        else (candidate_words, target_words)
+    )
+    if not smaller.issubset(larger):
+        return False
+    if (larger - smaller) & _SECTOR_NEGATION_WORDS:
+        return False
+    return True
+
+
+def match_sector_name(sector_name, available_sector_values):
+    """
+    Resolve a sector_data.csv-side sector name to the matching raw
+    label used in historic_stock_data.csv's 'sector' column.
+
+    Tries, in order: manual alias, exact match, normalized
+    (order/stopword/plural-insensitive) match, then a fuzzy
+    fallback. Returns the matched raw label, or None with a
+    printed diagnostic if nothing clears the fuzzy-match bar.
+    """
+    sector_name_clean = str(sector_name).strip()
+    available_sector_values = [str(v).strip() for v in available_sector_values]
+
+    if sector_name_clean in SECTOR_NAME_ALIASES:
+        alias = SECTOR_NAME_ALIASES[sector_name_clean]
+        if alias in available_sector_values:
+            return alias
+
+    for val in available_sector_values:
+        if val == sector_name_clean:
+            return val
+
+    target_norm = _normalize_sector_name(sector_name_clean)
+    normalized_map = {val: _normalize_sector_name(val) for val in available_sector_values}
+
+    for val, norm in normalized_map.items():
+        if norm == target_norm:
+            return val
+
+    # Containment tier: handles one side having an extra qualifying
+    # word, e.g. "Manufacturing And Processing" (sector_data.csv) vs
+    # "Manufacturing" (historic_stock_data.csv). Among all candidates
+    # where one token set contains the other (and they don't differ
+    # by a negation word), keep the one with the highest word overlap.
+    target_tokens = set(_sector_tokens(sector_name_clean))
+    best_val, best_score = None, 0.0
+    for val in available_sector_values:
+        candidate_tokens = set(_sector_tokens(val))
+        if not _containment_match(target_tokens, candidate_tokens):
+            continue
+        union = target_tokens | candidate_tokens
+        score = len(target_tokens & candidate_tokens) / len(union) if union else 0.0
+        if score > best_score:
+            best_val, best_score = val, score
+    if best_val is not None and best_score >= 0.4:
+        return best_val
+
+    close = difflib.get_close_matches(
+        target_norm, list(normalized_map.values()), n=1, cutoff=0.72
+    )
+    if close:
+        for val, norm in normalized_map.items():
+            if norm == close[0]:
+                print(
+                    f"[sector-match] '{sector_name_clean}' fuzzy-matched to "
+                    f"'{val}' (normalized '{target_norm}' ~ '{close[0]}')"
+                )
+                return val
+
+    print(
+        f"[sector-match] WARNING: no match found for sector "
+        f"'{sector_name_clean}'. Available stock sectors: "
+        f"{sorted(set(available_sector_values))}"
+    )
+    return None
+
+
+# ============================================================
+# 5. Prepare report data
+# ------------------------------------------------------------
+# HTML-only report: no PDF is generated. This section just loads
+# the sector + stock-level data and computes the module-level
+# variables the HTML payload below depends on (sector_data,
+# sector_names, sector_breadth, latest_date, direction,
+# top_stock_df, top_latest_dates, observations).
+# ============================================================
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+sector_data, sector_names = load_sector_analysis_data()
+sector_breadth = compute_sector_breadth(sector_data, sector_names)
+
+latest_date = latest["Date"].strftime("%d %b %Y")
+direction = "declined" if latest["NEPSE_Pct Change"] < 0 else "advanced"
+
+_canonical_sector_labels = [clean_index_title(s) for s in sector_names]
+top_stock_df, top_latest_dates, full_stock_history = load_top_gainer_loser_data(
+    _canonical_sector_labels
+)
+
+# Session-date consistency check (Data Quality #4): the NEPSE index
+# session and the stock-level session should be the same trading day.
+# When they diverge (e.g. one file synced later than the other) this
+# is surfaced in the UI rather than silently presenting two different
+# "latest" dates as if they were one session.
+_session_dates_consistent = (
+    pd.Timestamp(top_latest_dates[-1]).normalize() == pd.Timestamp(latest["Date"]).normalize()
+    if top_latest_dates else False
+)
+
+observations = [
+    f"The latest available trading session is {latest_date}.",
+    f"NEPSE closed at {latest['NEPSE_Close']:,.2f}, with a {latest['NEPSE_Pct Change']:+.2f}% session move.",
+    f"Turnover was {money_bn(latest['NEPSE_Turnover'])}.",
+    f"Average daily return was {average_return:+.2f}% and daily volatility was {daily_volatility:.2f}%.",
+]
+observations += build_stock_observations(top_stock_df, top_latest_dates)
+
+# ============================================================
+# TECHNICAL ANALYSIS (per-symbol)
+# ------------------------------------------------------------
+# Computed on full_stock_history (the untrimmed, sector-standardized,
+# validated history) so each indicator gets a genuine trailing
+# window rather than whatever the 7-day display slice happens to
+# hold. Every indicator is only computed for a symbol once it has at
+# least MIN_HISTORY_FOR[...] trading days on file; short-history
+# symbols simply get None for that field rather than an unreliable
+# number, per the "do not calculate indicators when insufficient
+# history exists" requirement.
+# ============================================================
+_RANGE_COL = next(
+    (c for c in ("Range", "High", "Day High") if c in full_stock_history.columns),
+    None,
+)
+
+
+def _rsi(close, period=14):
+    delta = close.diff()
+    gain = delta.clip(lower=0)
+    loss = -delta.clip(upper=0)
+    avg_gain = gain.ewm(alpha=1 / period, min_periods=period, adjust=False).mean()
+    avg_loss = loss.ewm(alpha=1 / period, min_periods=period, adjust=False).mean()
+    rs = avg_gain / avg_loss.replace(0, np.nan)
+    rsi = 100 - (100 / (1 + rs))
+    rsi = rsi.where(avg_loss != 0, 100.0)
+    return rsi
+
+
+def compute_technical_indicators(full_df):
+    """Latest-session technical indicators per symbol. Returns a
+    DataFrame indexed by Symbol with one row per symbol (its most
+    recent trading date), columns set to None/NaN wherever history
+    is insufficient for that indicator."""
+    if full_df.empty:
+        return pd.DataFrame()
+
+    g = full_df.sort_values(["Symbol", "Date"]).copy()
+    g["LTP"] = pd.to_numeric(g["LTP"], errors="coerce")
+    grp = g.groupby("Symbol", group_keys=False)
+
+    counts = grp["LTP"].transform(lambda s: s.notna().cumsum())
+
+    g["SMA20"] = grp["LTP"].transform(lambda s: s.rolling(20, min_periods=20).mean())
+    g["SMA50"] = grp["LTP"].transform(lambda s: s.rolling(50, min_periods=50).mean())
+
+    g["RSI14"] = grp["LTP"].apply(lambda s: _rsi(s, 14))
+
+    ema12 = grp["LTP"].transform(lambda s: s.ewm(span=12, min_periods=12, adjust=False).mean())
+    ema26 = grp["LTP"].transform(lambda s: s.ewm(span=26, min_periods=26, adjust=False).mean())
+    macd_line = ema12 - ema26
+    g["MACD"] = macd_line.where(counts >= MIN_HISTORY_FOR["macd"])
+    g["MACD_Signal"] = pd.Series(macd_line, index=g.index).groupby(g["Symbol"]).transform(
+        lambda s: s.ewm(span=9, min_periods=9, adjust=False).mean()
+    ).where(counts >= MIN_HISTORY_FOR["macd"])
+    g["MACD_Hist"] = g["MACD"] - g["MACD_Signal"]
+
+    bb_mid = grp["LTP"].transform(lambda s: s.rolling(20, min_periods=20).mean())
+    bb_std = grp["LTP"].transform(lambda s: s.rolling(20, min_periods=20).std())
+    g["BB_Mid"] = bb_mid
+    g["BB_Upper"] = bb_mid + 2 * bb_std
+    g["BB_Lower"] = bb_mid - 2 * bb_std
+
+    if _RANGE_COL is not None:
+        rng = pd.to_numeric(g[_RANGE_COL], errors="coerce")
+        g["ATR14"] = rng.groupby(g["Symbol"]).transform(
+            lambda s: s.rolling(14, min_periods=14).mean()
+        )
+    else:
+        g["ATR14"] = np.nan
+
+    g["SMA20"] = g["SMA20"].where(counts >= MIN_HISTORY_FOR["sma20"])
+    g["SMA50"] = g["SMA50"].where(counts >= MIN_HISTORY_FOR["sma50"])
+    g["RSI14"] = g["RSI14"].where(counts >= MIN_HISTORY_FOR["rsi14"])
+    g["BB_Mid"] = g["BB_Mid"].where(counts >= MIN_HISTORY_FOR["bbands"])
+    g["BB_Upper"] = g["BB_Upper"].where(counts >= MIN_HISTORY_FOR["bbands"])
+    g["BB_Lower"] = g["BB_Lower"].where(counts >= MIN_HISTORY_FOR["bbands"])
+    g["ATR14"] = g["ATR14"].where(counts >= MIN_HISTORY_FOR["atr14"])
+
+    latest_rows = g.sort_values("Date").groupby("Symbol").tail(1).set_index("Symbol")
+    return latest_rows[
+        ["SMA20", "SMA50", "RSI14", "MACD", "MACD_Signal", "MACD_Hist",
+         "BB_Mid", "BB_Upper", "BB_Lower", "ATR14"]
+    ]
+
+
+technical_indicators = compute_technical_indicators(full_stock_history)
+
+# ============================================================
+# STOCK RANKING -- OPPORTUNITY SCORE (#7)
+# ------------------------------------------------------------
+# A 0-100 composite of six measurable, interpretable factors. Each
+# factor is normalized to its own 0-100 scale (50 = neutral) and the
+# final score is the weighted average of only the factors that could
+# actually be computed for that symbol -- weights are renormalized
+# over whatever is available rather than defaulting a missing factor
+# to "neutral", so a short-history stock's score reflects genuine
+# uncertainty (fewer contributing factors) rather than a fabricated
+# midpoint. This is a descriptive ranking, not investment advice.
+# ============================================================
+_SCORE_WEIGHTS = {
+    "momentum": 0.25, "volume_confirmation": 0.15, "trend": 0.20,
+    "vwap_position": 0.15, "week52_position": 0.15, "liquidity": 0.10,
+}
+
+
+def _clip_scale(value, lo, hi):
+    """Map value in [lo, hi] linearly onto [0, 100]; None if value is
+    NaN/None (factor stays unavailable, never defaulted)."""
+    if value is None or (isinstance(value, float) and np.isnan(value)):
+        return None
+    v = max(lo, min(hi, value))
+    return (v - lo) / (hi - lo) * 100
+
+
+def compute_opportunity_scores(latest_day_df, technical_df, date_col_available=True):
+    """One row of factors + composite score per symbol on the latest
+    trading date."""
+    df = latest_day_df.copy()
+    turnover = pd.to_numeric(df.get("Turnover"), errors="coerce")
+    med_turnover = turnover.median()
+
+    out = {}
+    for _, r in df.iterrows():
+        sym = str(r["Symbol"])
+        tech = technical_df.loc[sym] if (technical_df is not None and sym in technical_df.index) else {}
+
+        pct = pd.to_numeric(r.get("Diff %"), errors="coerce")
+        vr = pd.to_numeric(r.get("Volume_Ratio"), errors="coerce")
+        vwap_dev = pd.to_numeric(r.get("LTP_vs_VWAP_Pct"), errors="coerce")
+        wk_pos = pd.to_numeric(r.get("Week52_Position_Pct"), errors="coerce")
+        ltp = pd.to_numeric(r.get("LTP"), errors="coerce")
+        sma20 = tech.get("SMA20") if hasattr(tech, "get") else None
+        rturnover = turnover.get(r.name) if r.name in turnover.index else None
+
+        trend_pct = None
+        if pd.notna(ltp) and sma20 is not None and pd.notna(sma20) and sma20 != 0:
+            trend_pct = (ltp - sma20) / sma20 * 100
+
+        liq_ratio = None
+        if pd.notna(rturnover) and pd.notna(med_turnover) and med_turnover:
+            liq_ratio = rturnover / med_turnover
+
+        factors_raw = {
+            "momentum": pct if pd.notna(pct) else None,
+            "volume_confirmation": vr if pd.notna(vr) else None,
+            "trend": trend_pct,
+            "vwap_position": vwap_dev if pd.notna(vwap_dev) else None,
+            "week52_position": wk_pos if pd.notna(wk_pos) else None,
+            "liquidity": liq_ratio,
+        }
+        factors_scaled = {
+            "momentum": _clip_scale(factors_raw["momentum"], -8, 8),
+            "volume_confirmation": _clip_scale(factors_raw["volume_confirmation"], 0, 3),
+            "trend": _clip_scale(factors_raw["trend"], -10, 10),
+            "vwap_position": _clip_scale(factors_raw["vwap_position"], -5, 5),
+            "week52_position": factors_raw["week52_position"],
+            "liquidity": _clip_scale(factors_raw["liquidity"], 0, 3),
+        }
+
+        available = {k: v for k, v in factors_scaled.items() if v is not None}
+        if not available:
+            score = None
+        else:
+            weight_sum = sum(_SCORE_WEIGHTS[k] for k in available)
+            score = sum(_SCORE_WEIGHTS[k] * v for k, v in available.items()) / weight_sum
+
+        out[sym] = {
+            "score": None if score is None else round(score, 1),
+            "factors": factors_scaled,
+            "factors_raw": factors_raw,
+            "factor_count": len(available),
+        }
+    return out
+
+
+opportunity_scores = compute_opportunity_scores(
+    top_stock_df[top_stock_df["Date"] == top_latest_dates[-1]], technical_indicators
+) if top_latest_dates else {}
+
+# ============================================================
+# 6. HTML REPORT GENERATION
+# ------------------------------------------------------------
+# Everything below reuses the DataFrames, module-level variables and
+# helper functions computed above (nepse, latest, daily_volatility,
+# average_return, average_intraday_range, sector_data, sector_names,
+# sector_breadth, top_stock_df, top_latest_dates, observations,
+# money_bn, clean_index_title, format_sector_turnover,
+# match_sector_name, compute_stock_breadth, _RANKED_TABLE_COLUMNS)
+# and returns plain Python dicts/lists (JSON-serializable) that back
+# the interactive HTML report.
+# ============================================================
+
+
+def _safe_num(value):
+    """Convert to a plain JSON-safe float, or None for NaN/invalid."""
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return None
+    if f != f:  # NaN check without importing math
+        return None
+    return f
+
+
+def extract_gainers_losers(stock_df, latest_date, n=None):
+    """Same ranking as _build_gainer_loser_table, as plain rows.
+    n=None (default) returns every gainer/loser for the date -- the
+    Market Scanner's Top Gainers/Losers tabs paginate the full list
+    client-side rather than being capped here."""
+    date_df = stock_df[stock_df["Date"] == latest_date].copy()
+    date_df["Pct Change"] = pd.to_numeric(date_df["Pct Change"], errors="coerce")
+
+    gainers = date_df[date_df["Pct Change"] > 0].sort_values(
+        "Pct Change", ascending=False
+    )
+    losers = date_df[date_df["Pct Change"] < 0].sort_values(
+        "Pct Change", ascending=True
+    )
+    if n is not None:
+        gainers = gainers.head(n)
+        losers = losers.head(n)
+
+    def _row(r, rank):
+        return {
+            "rank": rank,
+            "symbol": str(r["Symbol"]),
+            "sector": str(r.get("sector", "")).strip(),
+            "ltp": _safe_num(r.get("LTP")),
+            "pct": _safe_num(r.get("Pct Change")),
+            "volume": _safe_num(r.get("Vol")),
+            "turnover": _safe_num(r.get("Turnover")),
+            "trans": _safe_num(r.get("Trans.")),
+        }
+
+    gainer_rows = [_row(r, i + 1) for i, (_, r) in enumerate(gainers.iterrows())]
+    loser_rows = [_row(r, i + 1) for i, (_, r) in enumerate(losers.iterrows())]
+    return gainer_rows, loser_rows
+
+
+def extract_top_ranked(stock_df, latest_date, metric, n=None):
+    """Same ranking as _build_top_ranked_table (volume/turnover), as
+    plain rows. n=None (default) returns every stock for the date --
+    the Scanner's Top Volume/Turnover tabs paginate client-side."""
+    config = _RANKED_TABLE_COLUMNS[metric]
+    date_df = stock_df[stock_df["Date"] == latest_date].copy()
+    date_df[config["sort_col"]] = pd.to_numeric(date_df[config["sort_col"]], errors="coerce")
+    top_df = date_df.dropna(subset=[config["sort_col"]]).sort_values(
+        config["sort_col"], ascending=config["ascending"]
+    )
+    if n is not None:
+        top_df = top_df.head(n)
+
+    rows = []
+    for i, (_, r) in enumerate(top_df.iterrows()):
+        rows.append({
+            "rank": i + 1,
+            "symbol": str(r["Symbol"]),
+            "sector": str(r.get("sector", "")).strip(),
+            "value": _safe_num(r.get(config["sort_col"])),
+            "pct": _safe_num(r.get("Pct Change")),
+            "ltp": _safe_num(r.get("LTP")),
+            "volume": _safe_num(r.get("Vol")),
+            "turnover": _safe_num(r.get("Turnover")),
+            "trans": _safe_num(r.get("Trans.")),
+        })
+    return rows
+
+
+def extract_week52(stock_df, latest_date, n=None):
+    """Same ranking as build_52week_distance_section, as plain rows.
+    n=None (default) returns every stock with valid distance data --
+    the Scanner's Near 52-Week High/Low tabs paginate client-side."""
+    latest_day_df = stock_df[stock_df["Date"] == latest_date].copy()
+
+    def _watchlist(distance_col, price_col):
+        sub = latest_day_df.dropna(subset=[distance_col]).copy()
+        sub[distance_col] = pd.to_numeric(sub[distance_col], errors="coerce")
+        sub = sub.sort_values(distance_col, ascending=True)
+        if n is not None:
+            sub = sub.head(n)
+        rows = []
+        for _, r in sub.iterrows():
+            rows.append({
+                "symbol": str(r["Symbol"]),
+                "sector": str(r.get("sector", "")).strip(),
+                "ltp": _safe_num(r.get("LTP")),
+                "pct": _safe_num(r.get("Pct Change")),
+                "price": _safe_num(r.get(price_col)),
+                "distance": _safe_num(r.get(distance_col)),
+                "wk_high": _safe_num(r.get("52 Weeks High")),
+                "wk_low": _safe_num(r.get("52 Weeks Low")),
+            })
+        return rows
+
+    return {
+        "high": _watchlist("Distance_From_High_Pct", "52 Weeks High"),
+        "low": _watchlist("Distance_From_Low_Pct", "52 Weeks Low"),
+    }
+
+
+def extract_sector_details(sector_df, sector_names_list, stock_df, latest_stock_date, ranked_breadth,
+                            market_pct_change=None, total_market_turnover=None):
+    """Per-sector payload: same summary/chart source (sector_data.csv)
+    and same stock-level matching (match_sector_name) used throughout
+    this module. The `movers` list intentionally includes every stock
+    in the sector (sorted by absolute % change) rather than a top-N
+    slice, so the sector's "Top Movers" table can page through the
+    top 8 by default while still letting the user search/find any
+    stock in the sector."""
+    rank_map = {name: i + 1 for i, (name, _) in enumerate(ranked_breadth)}
+    stock_sector_series = stock_df["sector"].astype(str).str.strip()
+    unique_stock_sectors = stock_sector_series.unique().tolist()
+
+    sectors_out = []
+    for sector in sector_names_list:
+        close_col = f"{sector}_Close"
+        pct_col = f"{sector}_Pct_Change"
+        turnover_col = f"{sector}_Turnover"
+
+        dates = sector_df["Date"]
+        close_values = pd.to_numeric(sector_df.get(close_col), errors="coerce")
+        pct_values = pd.to_numeric(sector_df.get(pct_col), errors="coerce")
+        turnover_values = pd.to_numeric(sector_df.get(turnover_col), errors="coerce")
+
+        latest_close = _safe_num(close_values.iloc[-1]) if len(close_values) else None
+        latest_pct = _safe_num(pct_values.iloc[-1]) if len(pct_values) else None
+        latest_turnover = _safe_num(turnover_values.iloc[-1]) if len(turnover_values) else None
+
+        matched_label = match_sector_name(str(sector).strip(), unique_stock_sectors)
+
+        adv = dec = unch = 0
+        movers = []
+        leader_volume = None
+        leader_turnover = None
+
+        if matched_label is not None:
+            day_df = stock_df[
+                stock_sector_series.eq(matched_label)
+                & (stock_df["Date"].dt.normalize() == pd.Timestamp(latest_stock_date).normalize())
+            ].copy()
+
+            if not day_df.empty:
+                breadth = compute_stock_breadth(day_df)
+                adv, dec, unch = breadth["advancers"], breadth["decliners"], breadth["unchanged"]
+
+                vol_df = day_df.dropna(subset=["Vol"]) if "Vol" in day_df else pd.DataFrame()
+                turn_df = day_df.dropna(subset=["Turnover"]) if "Turnover" in day_df else pd.DataFrame()
+
+                if not vol_df.empty:
+                    top_vol = vol_df.loc[pd.to_numeric(vol_df["Vol"], errors="coerce").idxmax()]
+                    leader_volume = {"symbol": str(top_vol["Symbol"]), "volume": _safe_num(top_vol["Vol"])}
+                if not turn_df.empty:
+                    top_turn = turn_df.loc[pd.to_numeric(turn_df["Turnover"], errors="coerce").idxmax()]
+                    leader_turnover = {"symbol": str(top_turn["Symbol"]), "turnover": _safe_num(top_turn["Turnover"])}
+
+                movers_df = day_df.copy()
+                movers_df["Pct Change"] = pd.to_numeric(movers_df["Pct Change"], errors="coerce")
+                movers_df = movers_df.dropna(subset=["Pct Change"])
+                movers_df["_abs_pct"] = movers_df["Pct Change"].abs()
+                movers_df = movers_df.sort_values("_abs_pct", ascending=False)
+
+                for _, r in movers_df.iterrows():
+                    movers.append({
+                        "symbol": str(r["Symbol"]),
+                        "ltp": _safe_num(r.get("LTP")),
+                        "pct": _safe_num(r.get("Pct Change")),
+                        "volume": _safe_num(r.get("Vol")),
+                        "turnover": _safe_num(r.get("Turnover")),
+                        "wk_high": _safe_num(r.get("52 Weeks High")),
+                        "wk_low": _safe_num(r.get("52 Weeks Low")),
+                    })
+
+        relative_strength = (
+            _safe_num(latest_pct - market_pct_change)
+            if latest_pct is not None and market_pct_change is not None else None
+        )
+        turnover_concentration = (
+            _safe_num(latest_turnover / total_market_turnover * 100)
+            if latest_turnover is not None and total_market_turnover
+            else None
+        )
+
+        sectors_out.append({
+            "key": re.sub(r"[^a-zA-Z0-9]+", "_", str(sector)).strip("_").lower(),
+            "raw": str(sector),
+            "name": clean_index_title(sector),
+            "index_level": latest_close,
+            "pct_change": latest_pct,
+            "turnover": latest_turnover,
+            "rank": rank_map.get(sector),
+            "relative_strength": relative_strength,
+            "turnover_concentration_pct": turnover_concentration,
+            "advancers": adv,
+            "decliners": dec,
+            "unchanged": unch,
+            "chart": {
+                "dates": [d.strftime("%d %b") for d in dates],
+                "close": [_safe_num(v) for v in close_values],
+                "pct": [_safe_num(v) for v in pct_values],
+            },
+            "movers": movers,
+            "leader_volume": leader_volume,
+            "leader_turnover": leader_turnover,
+        })
+
+    return sectors_out
+
+
+def _avg_note(current, avg, label):
+    """'vs 20D avg: +3.20%'-style comparison string, or None if the
+    average itself isn't available (insufficient history)."""
+    if current is None or avg is None or (isinstance(avg, float) and np.isnan(avg)) or avg == 0:
+        return None
+    diff = (current - avg) / abs(avg) * 100
+    return {"label": label, "avg_value": _safe_num(avg), "vs_avg_pct": _safe_num(diff)}
+
+
+def build_market_intelligence(nepse_full_df, latest_day_stock_df, sector_breadth_dict):
+    """Item 5: breadth + regime analytics beyond plain descriptive
+    stats, with 5D/20D/60D comparisons wherever the longer NEPSE
+    history actually supports them (never fabricated for a shorter
+    dataset)."""
+    stock_breadth = compute_stock_breadth(latest_day_stock_df)
+    adv, dec, unch, total = (
+        stock_breadth["advancers"], stock_breadth["decliners"],
+        stock_breadth["unchanged"], stock_breadth["total"],
+    )
+    ad_ratio = (adv / dec) if dec else None
+    breadth_pct = (adv / total * 100) if total else None
+
+    turnover = pd.to_numeric(latest_day_stock_df.get("Turnover"), errors="coerce")
+    total_turnover = turnover.sum(skipna=True)
+    top5_turnover = turnover.dropna().sort_values(ascending=False).head(5).sum()
+    turnover_concentration = (top5_turnover / total_turnover * 100) if total_turnover else None
+
+    wk_pos = pd.to_numeric(latest_day_stock_df.get("Week52_Position_Pct"), errors="coerce")
+    ltp = pd.to_numeric(latest_day_stock_df.get("LTP"), errors="coerce")
+    wk_high = pd.to_numeric(latest_day_stock_df.get("52 Weeks High"), errors="coerce")
+    wk_low = pd.to_numeric(latest_day_stock_df.get("52 Weeks Low"), errors="coerce")
+    new_highs = int(((ltp.notna()) & (wk_high.notna()) & (ltp >= wk_high)).sum())
+    new_lows = int(((ltp.notna()) & (wk_low.notna()) & (ltp <= wk_low)).sum())
+
+    row = nepse_full_df.iloc[-1]
+    close_now = _safe_num(row["NEPSE_Close"])
+    sma5, sma20, sma60 = row.get("NEPSE_SMA5"), row.get("NEPSE_SMA20"), row.get("NEPSE_SMA60")
+    turn5, turn20, turn60 = (
+        row.get("NEPSE_Turnover_SMA5"), row.get("NEPSE_Turnover_SMA20"), row.get("NEPSE_Turnover_SMA60"),
+    )
+    vol20 = row.get("NEPSE_Vol20")
+
+    # Trend/regime: simple, interpretable rule based on price vs its
+    # own 20D/60D averages -- only stated when both averages actually
+    # exist (i.e. >=60 sessions on file); otherwise "Not enough
+    # history" rather than a guessed regime.
+    if pd.notna(sma20) and pd.notna(sma60):
+        if close_now > sma20 > sma60:
+            trend_regime = "Uptrend"
+        elif close_now < sma20 < sma60:
+            trend_regime = "Downtrend"
+        else:
+            trend_regime = "Sideways / Mixed"
+    else:
+        trend_regime = "Not enough history yet"
+
+    return {
+        "advancers": adv, "decliners": dec, "unchanged": unch, "total": total,
+        "ad_ratio": _safe_num(ad_ratio),
+        "breadth_pct": _safe_num(breadth_pct),
+        "turnover_concentration_top5_pct": _safe_num(turnover_concentration),
+        "new_52w_highs": new_highs, "new_52w_lows": new_lows,
+        "trend_regime": trend_regime,
+        "volatility_20d_pct": _safe_num(vol20),
+        "nepse_vs_5d": _avg_note(close_now, _safe_num(sma5), "NEPSE vs 5D avg"),
+        "nepse_vs_20d": _avg_note(close_now, _safe_num(sma20), "NEPSE vs 20D avg"),
+        "nepse_vs_60d": _avg_note(close_now, _safe_num(sma60), "NEPSE vs 60D avg"),
+        "turnover_vs_5d": _avg_note(_safe_num(row["NEPSE_Turnover"]), _safe_num(turn5), "Turnover vs 5D avg"),
+        "turnover_vs_20d": _avg_note(_safe_num(row["NEPSE_Turnover"]), _safe_num(turn20), "Turnover vs 20D avg"),
+        "turnover_vs_60d": _avg_note(_safe_num(row["NEPSE_Turnover"]), _safe_num(turn60), "Turnover vs 60D avg"),
+        "sector_advancers": sector_breadth_dict["advancers"],
+        "sector_decliners": sector_breadth_dict["decliners"],
+        "sector_unchanged": sector_breadth_dict["unchanged"],
+    }
+
+
+def extract_stock_ranking(latest_day_df, scores_by_symbol, top_n=25):
+    """Item 7: top symbols by Opportunity Score, with the factor
+    breakdown that produced each score so it stays interpretable."""
+    rows = []
+    for _, r in latest_day_df.iterrows():
+        sym = str(r["Symbol"])
+        s = scores_by_symbol.get(sym)
+        if not s or s["score"] is None:
+            continue
+        rows.append({
+            "symbol": sym,
+            "sector": str(r.get("sector", "")).strip(),
+            "ltp": _safe_num(r.get("LTP")),
+            "pct": _safe_num(r.get("Pct Change")),
+            "score": s["score"],
+            "factor_count": s["factor_count"],
+            "factors": {k: (None if v is None else round(v, 1)) for k, v in s["factors"].items()},
+        })
+    rows.sort(key=lambda x: x["score"], reverse=True)
+    return rows[:top_n]
+
+
+def extract_technicals(latest_day_df, technical_df):
+    """Item 6: per-symbol technical snapshot for the latest session,
+    None wherever history was insufficient for that indicator."""
+    out = {}
+    for _, r in latest_day_df.iterrows():
+        sym = str(r["Symbol"])
+        if technical_df is None or sym not in technical_df.index:
+            continue
+        t = technical_df.loc[sym]
+        ltp = _safe_num(r.get("LTP"))
+        sma20 = _safe_num(t.get("SMA20"))
+        out[sym] = {
+            "sma20": sma20,
+            "sma50": _safe_num(t.get("SMA50")),
+            "rsi14": _safe_num(t.get("RSI14")),
+            "macd": _safe_num(t.get("MACD")),
+            "macd_signal": _safe_num(t.get("MACD_Signal")),
+            "macd_hist": _safe_num(t.get("MACD_Hist")),
+            "bb_upper": _safe_num(t.get("BB_Upper")),
+            "bb_lower": _safe_num(t.get("BB_Lower")),
+            "atr14": _safe_num(t.get("ATR14")),
+            "vwap_dev_pct": _safe_num(r.get("LTP_vs_VWAP_Pct")),
+            "week52_position_pct": _safe_num(r.get("Week52_Position_Pct")),
+            "price_vs_sma20_pct": (
+                _safe_num((ltp - sma20) / sma20 * 100) if ltp is not None and sma20 not in (None,) and sma20 != 0 else None
+            ),
+        }
+    return out
+
+
+def extract_scanner_stocks(stock_df, latest_date, technicals=None, scores=None):
+    """Full stock universe for the latest date -- backs the Market
+    Scanner (Activity_Signal filters)."""
+    technicals = technicals or {}
+    scores = scores or {}
+    day_df = stock_df[stock_df["Date"] == latest_date].copy()
+    out = []
+    for _, r in day_df.iterrows():
+        sym = str(r["Symbol"])
+        tech = technicals.get(sym, {})
+        score = scores.get(sym, {})
+        out.append({
+            "symbol": sym,
+            "sector": str(r.get("sector", "")).strip(),
+            "ltp": _safe_num(r.get("LTP")),
+            "pct": _safe_num(r.get("Pct Change")),
+            "volume": _safe_num(r.get("Vol")),
+            "turnover": _safe_num(r.get("Turnover")),
+            "trans": _safe_num(r.get("Trans.")),
+            "vwap": _safe_num(r.get("VWAP")),
+            "wk_high": _safe_num(r.get("52 Weeks High")),
+            "wk_low": _safe_num(r.get("52 Weeks Low")),
+            "volume_ratio": _safe_num(r.get("Volume_Ratio")),
+            "signal": str(r.get("Activity_Signal", "Neutral")),
+            "data_suspect": bool(r.get("Data_Suspect", False)),
+            "rsi14": tech.get("rsi14"),
+            "sma20": tech.get("sma20"),
+            "opportunity_score": score.get("score"),
+        })
+    return out
+
+def build_report_payload():
+    """Assemble the single JSON payload consumed by the HTML/JS layer.
+    Every figure here traces back to the same DataFrames loaded above
+    -- nothing is invented and nothing is recomputed with
+    different logic."""
+
+    latest_stock_date = top_latest_dates[-1]
+    latest_day_stock_df = top_stock_df[top_stock_df["Date"] == latest_stock_date]
+
+    nepse_sorted = nepse.sort_values("Date")
+
+    kpis = [
+        {
+            "label": "NEPSE Index",
+            "value": f"{latest['NEPSE_Close']:,.2f}",
+            "note": latest_date,
+            "positive": None,
+        },
+        {
+            "label": "Point Change",
+            "value": f"{latest['NEPSE_Point_Change']:+,.2f}",
+            "note": f"{latest['NEPSE_Pct Change']:+.2f}%",
+            "positive": bool(latest["NEPSE_Point_Change"] >= 0),
+        },
+        {
+            "label": "Percentage Change",
+            "value": f"{latest['NEPSE_Pct Change']:+.2f}%",
+            "note": f"{latest['NEPSE_Point_Change']:+,.2f} pts",
+            "positive": bool(latest["NEPSE_Pct Change"] >= 0),
+        },
+        {
+            "label": "Turnover",
+            "value": money_bn(latest["NEPSE_Turnover"]),
+            "note": latest_date,
+            "positive": None,
+        },
+        {
+            "label": "Intraday Range",
+            "value": f"{latest['Intraday_Range_%']:.2f}%",
+            "note": f"{latest['Intraday_Range_Points']:.2f} pts",
+            "positive": None,
+        },
+        {
+            "label": "Daily Volatility",
+            "value": f"{daily_volatility:.2f}%",
+            "note": "Std. deviation of daily % change",
+            "positive": None,
+        },
+        {
+            "label": "Average Daily Return",
+            "value": f"{average_return:+.2f}%",
+            "note": "Mean daily NEPSE % change",
+            "positive": bool(average_return >= 0),
+        },
+        {
+            "label": "Avg. Intraday Range",
+            "value": f"{average_intraday_range:.2f}%",
+            "note": "Average high-low range vs. open",
+            "positive": None,
+        },
+    ]
+
+    daily_rows = []
+    for _, r in nepse.sort_values("Date", ascending=False).iterrows():
+        daily_rows.append({
+            "date": r["Date"].strftime("%d %b %Y"),
+            "date_sort": r["Date"].strftime("%Y-%m-%d"),
+            "open": _safe_num(r["NEPSE_Open"]),
+            "high": _safe_num(r["NEPSE_High"]),
+            "low": _safe_num(r["NEPSE_Low"]),
+            "close": _safe_num(r["NEPSE_Close"]),
+            "point_chg": _safe_num(r["NEPSE_Point_Change"]),
+            "pct_chg": _safe_num(r["NEPSE_Pct Change"]),
+            "turnover": _safe_num(r["NEPSE_Turnover"]),
+        })
+
+    nepse_chart = {
+        # Full real date (with year) so it's never ambiguous. Format is
+        # controlled purely by the Python string here; the chart forces
+        # xaxis.type='category' in JS so Plotly displays this string
+        # verbatim and never re-parses/guesses a date from it.
+        "dates": [d.strftime("%d %b %Y") for d in nepse_sorted["Date"]],
+        "close": [_safe_num(v) for v in nepse_sorted["NEPSE_Close"]],
+        "pct": [_safe_num(v) for v in nepse_sorted["NEPSE_Pct Change"]],
+        "open": [_safe_num(v) for v in nepse_sorted["NEPSE_Open"]],
+        "high": [_safe_num(v) for v in nepse_sorted["NEPSE_High"]],
+        "low": [_safe_num(v) for v in nepse_sorted["NEPSE_Low"]],
+        "turnover": [_safe_num(v) for v in nepse_sorted["NEPSE_Turnover"]],
+    }
+
+    sector_breadth_json = {
+        "advancers": sector_breadth["advancers"],
+        "decliners": sector_breadth["decliners"],
+        "unchanged": sector_breadth["unchanged"],
+        "ranked": [
+            {"sector": clean_index_title(s), "pct": v}
+            for s, v in sector_breadth["ranked"]
+        ],
+    }
+
+    # Feeds the Market Scanner's curated tabs only (Top Gainers/Losers,
+    # Top Volume/Turnover, Near 52-Week High/Low) -- the old standalone
+    # sections were merged into Scanner. n=None (default) here means
+    # every stock is returned, ranked; the tabs paginate 8 rows/page
+    # client-side rather than the data being pre-capped.
+    scanner_gainers, scanner_losers = extract_gainers_losers(top_stock_df, latest_stock_date)
+    scanner_top_volume = extract_top_ranked(top_stock_df, latest_stock_date, "volume")
+    scanner_top_turnover = extract_top_ranked(top_stock_df, latest_stock_date, "turnover")
+    scanner_week52 = extract_week52(top_stock_df, latest_stock_date)
+
+    market_intelligence = build_market_intelligence(
+        nepse_full, latest_day_stock_df, sector_breadth
+    )
+    total_market_turnover = pd.to_numeric(
+        latest_day_stock_df.get("Turnover"), errors="coerce"
+    ).sum(skipna=True)
+
+    sectors_json = extract_sector_details(
+        sector_data, sector_names, top_stock_df, latest_stock_date, sector_breadth["ranked"],
+        market_pct_change=_safe_num(latest["NEPSE_Pct Change"]),
+        total_market_turnover=_safe_num(total_market_turnover),
+    )
+    technicals = extract_technicals(latest_day_stock_df, technical_indicators)
+    stock_ranking = extract_stock_ranking(latest_day_stock_df, opportunity_scores)
+    scanner_stocks = extract_scanner_stocks(
+        top_stock_df, latest_stock_date, technicals=technicals, scores=opportunity_scores
+    )
+
+    payload = {
+        "meta": {
+            "title": "NEPSE Market Summary",
+            "subtitle": f"Daily Market Intelligence",
+            "report_date": f"{TODAY:%d %B %Y}",
+            "report_date_long": f"{TODAY:%A, %d %B %Y}",
+            "prepared_by": "Anish Tiwari",
+            "latest_session": latest_date,
+            "stock_session": pd.Timestamp(latest_stock_date).strftime("%d %b %Y"),
+            "generated_at": datetime.now().strftime("%d %b %Y, %H:%M"),
+            "sessions_covered": (
+                f"{nepse['Date'].min():%d %b %Y} - {nepse['Date'].max():%d %b %Y}"
+            ),
+            "chart_days_shown": int(len(nepse)),
+            "session_dates_consistent": bool(_session_dates_consistent),
+        },
+        "kpis": kpis,
+        "market_read": {
+            "direction": direction,
+            "close": _safe_num(latest["NEPSE_Close"]),
+            "pct_change": _safe_num(latest["NEPSE_Pct Change"]),
+            "point_change": _safe_num(latest["NEPSE_Point_Change"]),
+            "turnover": _safe_num(latest["NEPSE_Turnover"]),
+            "turnover_display": money_bn(latest["NEPSE_Turnover"]),
+        },
+        "indicators": {
+            "daily_volatility": _safe_num(daily_volatility),
+            "average_return": _safe_num(average_return),
+            "average_intraday_range": _safe_num(average_intraday_range),
+        },
+        "nepse_chart": nepse_chart,
+        "daily_table": daily_rows,
+        "sector_breadth": sector_breadth_json,
+        "scanner_gainers": scanner_gainers,
+        "scanner_losers": scanner_losers,
+        "scanner_top_volume": scanner_top_volume,
+        "scanner_top_turnover": scanner_top_turnover,
+        "scanner_week52": scanner_week52,
+        "sectors": sectors_json,
+        "scanner_stocks": scanner_stocks,
+        "technicals": technicals,
+        "stock_ranking": stock_ranking,
+        "market_intelligence": market_intelligence,
+        "observations": observations,
+    }
+    return payload
+
+HTML_TEMPLATE = """<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NEPSE Market Summary</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/plotly.js/2.29.1/plotly.min.js"></script>
+<style>
+:root{
+  --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#F8FAFC; --border:#E2E8F0;
+  --text:#16324F; --text-muted:#667085; --text-faint:#98A2B3;
+  --accent:#16324F; --accent-2:#2C5580;
+  --green:#198754; --green-bg:#EAF6EF; --red:#C0392B; --red-bg:#FBEDEA;
+  --shadow:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.08);
+  --radius:10px; --nav-h:60px;
+}
+[data-theme="dark"]{
+  --bg:#0B1220; --surface:#111A2B; --surface-2:#0F1729; --border:#22304A;
+  --text:#E7ECF3; --text-muted:#93A1B8; --text-faint:#647089;
+  --accent:#5B9BD5; --accent-2:#7FB3E8;
+  --green:#3DDC84; --green-bg:#0F2A1E; --red:#FF6B6B; --red-bg:#2C1414;
+  --shadow:0 1px 2px rgba(0,0,0,.4);
+}
+*{box-sizing:border-box;}
+html{scroll-behavior:smooth;scroll-padding-top:calc(var(--nav-h) + 12px);}
+body{
+  margin:0; background:var(--bg); color:var(--text);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  font-size:14px; line-height:1.5; -webkit-font-smoothing:antialiased;
+}
+a{color:var(--accent-2);}
+.container{max-width:1240px;margin:0 auto;padding:0 20px;}
+.pos{color:var(--green)!important;} .neg{color:var(--red)!important;}
+.chip-pos{background:var(--green-bg);color:var(--green);} .chip-neg{background:var(--red-bg);color:var(--red);}
+.mono{font-variant-numeric:tabular-nums;}
+
+/* ---------- Top bar / nav ---------- */
+#topnav{
+  position:sticky; top:0; z-index:100; background:var(--surface);
+  border-bottom:1px solid var(--border); height:var(--nav-h);
+}
+#topnav .container{display:flex; align-items:center; justify-content:space-between; height:100%; gap:16px;}
+.brand{font-weight:800; font-size:15px; letter-spacing:.02em; white-space:nowrap;}
+.brand span{color:var(--text-muted); font-weight:500;}
+#navlinks{display:flex; gap:2px;}
+#navlinks a{
+  white-space:nowrap; padding:8px 12px; border-radius:8px; font-size:12.5px; font-weight:600;
+  color:var(--text-muted); text-decoration:none; transition:.15s;
+}
+#navlinks a:hover, #navlinks a.active{background:var(--surface-2); color:var(--accent);}
+.navtools{display:flex; align-items:center; gap:8px;}
+.icon-btn{
+  border:1px solid var(--border); background:var(--surface-2); color:var(--text);
+  width:34px; height:34px; border-radius:8px; display:flex; align-items:center; justify-content:center;
+  cursor:pointer; font-size:15px;
+}
+.icon-btn:hover{border-color:var(--accent-2);}
+#menuToggle{display:none;}
+
+/* ---------- Header ---------- */
+header.report-header{
+  background:linear-gradient(180deg,var(--surface) 0%, var(--bg) 100%);
+  border-bottom:1px solid var(--border); padding:28px 0 20px;
+}
+.eyebrow{font-size:12px; font-weight:700; letter-spacing:.08em; color:var(--text-muted); text-transform:uppercase;}
+h1.report-title{font-size:30px; margin:4px 0 2px; letter-spacing:-.02em;}
+.report-sub{color:var(--text-muted); font-size:14px; margin-bottom:14px;}
+.header-meta{display:flex; flex-wrap:wrap; gap:22px; font-size:12.5px; color:var(--text-muted);}
+.header-meta b{color:var(--text); font-weight:700;}
+
+/* ---------- In-page section subnav (pill card, sticky below topnav) ---------- */
+.subnav{
+  position:sticky; top:var(--nav-h); z-index:90;
+  background:var(--surface); border:1px solid var(--border); border-radius:var(--radius);
+  padding:8px 10px; margin:6px 0 8px;
+  display:flex; flex-wrap:wrap; gap:4px;
+  box-shadow:var(--shadow);
+}
+.subnav a{
+  color:var(--text-muted); text-decoration:none; font-size:12.5px; font-weight:600;
+  padding:7px 11px; border-radius:6px; white-space:nowrap;
+}
+.subnav a:hover, .subnav a.active{background:var(--surface-2); color:var(--accent);}
+
+/* ---------- Sections / cards ---------- */
+section{padding:34px 0;}
+section h2{font-size:19px; margin:0 0 4px; letter-spacing:-.01em;}
+.section-desc{color:var(--text-muted); font-size:13px; margin:0 0 18px;}
+.card{
+  background:var(--surface); border:1px solid var(--border); border-radius:var(--radius);
+  box-shadow:var(--shadow); padding:18px;
+}
+.chart-box{width:100%;}
+.chart-box-lg{height:420px;}
+@media(max-width:640px){.chart-box-lg{height:300px;}}
+.no-zoom-chart .modebar-container{display:none!important;}
+.grid{display:grid; gap:14px;}
+.grid-4{grid-template-columns:repeat(4,1fr);}
+.grid-3{grid-template-columns:repeat(3,1fr);}
+.grid-2{grid-template-columns:repeat(2,1fr);}
+@media(max-width:1024px){.grid-4{grid-template-columns:repeat(2,1fr);} .grid-3{grid-template-columns:repeat(2,1fr);}}
+@media(max-width:640px){.grid-4,.grid-3,.grid-2{grid-template-columns:1fr;}}
+/* Market Summary KPI cards stay 2-up even on narrow phones */
+@media(max-width:640px){#kpiGrid.grid-4{grid-template-columns:repeat(2,1fr);}}
+
+/* ---------- KPI cards ---------- */
+.kpi{position:relative; overflow:hidden;}
+.kpi .lbl{font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--text-muted);}
+.kpi .val{font-size:24px; font-weight:800; margin:6px 0 4px; letter-spacing:-.02em;}
+.kpi .note{font-size:12px; color:var(--text-faint);}
+.kpi .icon{position:absolute; right:14px; top:14px; font-size:18px; opacity:.5;}
+
+/* exec summary */
+.exec-card{display:flex; gap:18px; align-items:flex-start; flex-wrap:wrap;}
+.exec-badge{
+  flex-shrink:0; width:56px; height:56px; border-radius:14px; display:flex; align-items:center; justify-content:center;
+  font-size:24px; font-weight:800;
+}
+.exec-text{flex:1; min-width:240px; font-size:15px; line-height:1.6;}
+.exec-text b{font-weight:800;}
+
+/* ---------- Tables ---------- */
+.table-tools{display:flex; gap:10px; margin-bottom:10px; flex-wrap:wrap; align-items:center;}
+.search-input{
+  flex:1; min-width:160px; padding:8px 12px; border-radius:8px; border:1px solid var(--border);
+  background:var(--surface-2); color:var(--text); font-size:13px;
+}
+.table-wrap{overflow-x:auto; border:1px solid var(--border); border-radius:10px;}
+table.data-table{width:100%; border-collapse:collapse; font-size:12.5px; min-width:520px;}
+table.data-table thead th{
+  position:sticky; top:0; background:var(--accent); color:#fff; text-align:left;
+  padding:10px 12px; font-weight:700; white-space:nowrap; cursor:pointer; user-select:none; font-size:11.5px;
+  text-transform:uppercase; letter-spacing:.03em;
+}
+table.data-table thead th .arrow{opacity:.55; margin-left:4px; font-size:10px;}
+table.data-table td{padding:8px 12px; border-bottom:1px solid var(--border); white-space:nowrap;}
+table.data-table td.num, table.data-table th.num{text-align:right; font-variant-numeric:tabular-nums;}
+table.data-table tbody tr:hover{background:var(--surface-2);}
+table.data-table tbody tr:nth-child(even){background:color-mix(in srgb, var(--surface-2) 45%, transparent);}
+.pagination{display:flex; gap:6px; justify-content:flex-end; margin-top:10px; align-items:center; font-size:12px; color:var(--text-muted);}
+.pagination button{
+  border:1px solid var(--border); background:var(--surface); color:var(--text); border-radius:6px;
+  width:28px; height:28px; cursor:pointer;
+}
+.pagination button:disabled{opacity:.35; cursor:default;}
+.empty-note{padding:14px; text-align:center; color:var(--text-faint); font-style:italic; font-size:12.5px;}
+.symbol-autocomplete{position:relative; margin-bottom:10px; max-width:320px;}
+.symbol-autocomplete .search-input{width:100%;}
+.ac-dropdown{
+  position:absolute; top:calc(100% + 4px); left:0; right:0; z-index:20;
+  background:var(--surface); border:1px solid var(--border); border-radius:8px;
+  box-shadow:0 6px 18px rgba(0,0,0,.12); max-height:220px; overflow-y:auto;
+}
+.ac-item{
+  display:flex; justify-content:space-between; gap:10px; padding:8px 12px;
+  font-size:12.5px; cursor:pointer; white-space:nowrap;
+}
+.ac-item:hover, .ac-item.ac-active{background:var(--surface-2);}
+.ac-item b{font-weight:700;}
+/* Market Scanner: single-script "Stock Details" table (search Mode 2) --
+   same .data-table look as the rest of the report, just narrower (2 cols,
+   key/value) with its symbol title spanning both columns. */
+table.stock-details-table{min-width:0; max-width:420px;}
+table.stock-details-table thead tr:first-child th{background:var(--surface-2); font-size:13px; text-align:left;}
+table.stock-details-table td:first-child{color:var(--text-faint); white-space:nowrap;}
+.ac-sector{color:var(--text-muted); font-size:11px; overflow:hidden; text-overflow:ellipsis;}
+.ac-empty{padding:8px 12px; font-size:12px; color:var(--text-faint); font-style:italic;}
+
+
+/* ---------- sector nav / heatmap ---------- */
+#sectorFilterBar{display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px;}
+.chip-btn{
+  border:1px solid var(--border); background:var(--surface); color:var(--text-muted); font-size:12.5px;
+  font-weight:600; padding:7px 14px; border-radius:999px; cursor:pointer; transition:.15s;
+}
+.chip-btn:hover{border-color:var(--accent-2);}
+.chip-btn.active{background:var(--accent); border-color:var(--accent); color:#fff;}
+
+/* sector detail card */
+.sector-card{margin-bottom:18px; scroll-margin-top:calc(var(--nav-h) + 14px);}
+.sector-card-head{display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; margin-bottom:10px;}
+.sector-card-head h3{margin:0; font-size:16px;}
+.sector-card-head .rank-badge{
+  font-size:11px; font-weight:700; color:var(--text-muted); background:var(--surface-2);
+  border:1px solid var(--border); padding:3px 9px; border-radius:999px;
+}
+.sector-stats{display:flex; gap:22px; flex-wrap:wrap; margin-bottom:12px; font-size:12.5px;}
+.sector-stats div span{display:block; color:var(--text-faint); font-size:10.5px; text-transform:uppercase; letter-spacing:.04em;}
+.sector-stats div b{font-size:15px;}
+.leader-line{font-size:12.5px; color:var(--text-muted); margin:8px 0 4px;}
+
+/* 52w position bar */
+.pos-bar{position:relative; height:6px; background:var(--border); border-radius:3px; margin:4px 0; min-width:80px;}
+.pos-bar i{position:absolute; top:-3px; width:2px; height:12px; background:var(--accent); border-radius:1px;}
+
+/* scanner */
+#scannerFilterBar{display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;}
+#scannerSectorFilterBar{margin-bottom:12px; max-width:320px;}
+#scannerSectorFilterBar .search-input{width:100%;}
+
+/* warning banner */
+.warning-banner{
+  display:flex; align-items:center; gap:10px; padding:12px 14px; border-radius:10px;
+  background:var(--red-bg); color:var(--red); border:1px solid var(--red); font-size:13px; font-weight:600;
+  margin-bottom:14px;
+}
+
+/* market intelligence stat cards */
+.mi-stat .val{font-size:20px;}
+.avg-table{width:100%; border-collapse:collapse; font-size:13px;}
+.avg-table th{text-align:left; color:var(--text-muted); font-size:11px; text-transform:uppercase; letter-spacing:.03em; padding:6px 10px; border-bottom:1px solid var(--border);}
+.avg-table td{padding:8px 10px; border-bottom:1px solid var(--border);}
+
+/* score factor breakdown */
+.score-pill{
+  display:inline-block; padding:3px 10px; border-radius:999px; font-weight:800; font-size:12.5px; cursor:pointer;
+}
+.factor-row{display:flex; justify-content:space-between; gap:10px; font-size:12px; padding:2px 0;}
+.factor-bar-wrap{flex:1; background:var(--border); border-radius:4px; height:6px; margin:0 8px; position:relative; top:4px;}
+.factor-bar{height:6px; border-radius:4px; background:var(--accent-2);}
+.factor-detail{display:none; margin-top:8px; padding-top:8px; border-top:1px dashed var(--border);}
+.factor-detail.open{display:block;}
+.data-suspect-flag{color:var(--red); font-size:11px; margin-left:4px;}
+
+/* observations */
+.obs-list{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:10px;}
+.obs-list li{
+  padding:12px 14px; border-radius:8px; background:var(--surface-2); border:1px solid var(--border);
+  font-size:13px; position:relative; padding-left:30px;
+}
+.obs-list li:before{content:"\\2022"; position:absolute; left:12px; color:var(--accent-2); font-weight:900;}
+
+/* footer / back to top */
+footer{padding:26px 0 50px; text-align:center; color:var(--text-faint); font-size:12px; border-top:1px solid var(--border); margin-top:20px;}
+#backToTop{
+  position:fixed; right:20px; bottom:20px; width:42px; height:42px; border-radius:50%;
+  background:var(--accent); color:#fff; border:none; cursor:pointer; font-size:16px; box-shadow:var(--shadow);
+  display:none; z-index:90;
+}
+
+/* collapsible mobile nav */
+@media(max-width:860px){
+  #navlinks{
+    display:none; position:absolute; top:var(--nav-h); left:0; right:0; background:var(--surface);
+    flex-direction:column; border-bottom:1px solid var(--border); padding:8px; max-height:70vh; overflow-y:auto;
+  }
+  #navlinks.open{display:flex;}
+  #menuToggle{display:flex;}
+  .brand span{display:none;}
+}
+@media print{
+  .no-print{display:none!important;}
+  html{scroll-behavior:auto;}
+  body{background:#fff; color:#000;}
+  section{padding:14px 0; break-inside:avoid;}
+  .card{box-shadow:none; border:1px solid #ccc;}
+  #topnav{position:static;}
+  a{color:#000; text-decoration:none;}
+}
+</style>
+</head>
+<body>
+
+<nav id="topnav">
+  <div class="container">
+    <div class="brand">NEPSE MARKET SUMMARY <span>&middot; Daily Intelligence</span></div>
+    <div id="navlinks" class="no-print">
+      <a href="index.html">Summary</a>
+      <a href="stock.html">Stock</a>
+      <a href="broker.html">Broker</a>
+    </div>
+    <div class="navtools no-print">
+      <button class="icon-btn" id="menuToggle" title="Menu">&#9776;</button>
+      <button class="icon-btn" id="themeToggle" title="Toggle theme">&#9789;</button>
+    </div>
+  </div>
+</nav>
+
+<header class="report-header" id="overview">
+  <div class="container">
+    <div class="eyebrow">NEPSE Market Summary</div>
+    <h1 class="report-title">Daily Market Intelligence</h1>
+    <div class="report-sub" id="hdrSubtitle"></div>
+    <div class="header-meta">
+      <div>Report date: <b id="hdrDate">-</b></div>
+      <div>Prepared by: <b id="hdrPrep">-</b></div>
+      <div>Latest trading session: <b id="hdrSession">-</b></div>
+      <div>Last updated: <b id="hdrUpdated">-</b></div>
+    </div>
+  </div>
+</header>
+
+<main class="container">
+
+  <section id="market-summary">
+    <h2>Executive Market Summary</h2>
+    <p class="section-desc">The day's market condition at a glance.</p>
+    <div class="card exec-card" id="execCard"></div>
+    <div class="grid grid-4" id="kpiGrid" style="margin-top:16px;"></div>
+  </section>
+
+  <nav class="subnav no-print">
+    <a href="#overview">Overview</a>
+    <a href="#market-summary">Market Summary</a>
+    <a href="#market-intelligence">Market Intelligence</a>
+    <a href="#scanner">Scanner</a>
+    <a href="#stock-ranking">Ranking</a>
+    <a href="#sector-performance">Sector Performance</a>
+    <a href="#sector-analysis">Sector Analysis</a>
+    <a href="#insights">Insights</a>
+  </nav>
+
+  <section id="chart-section">
+    <h2>Market Performance</h2>
+    <p class="section-desc" id="chartDaysDesc">NEPSE index over recent trading sessions. Hover any point for the index level and daily % change.</p>
+    <div class="card"><div id="nepseChart" class="chart-box chart-box-lg no-zoom-chart"></div></div>
+    <div class="grid grid-3" style="margin-top:14px;">
+      <div class="card"><div class="lbl" style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;">Daily Volatility</div><div class="val" id="indVol" style="font-size:20px;font-weight:800;margin-top:6px;">-</div><div class="note" style="font-size:12px;color:var(--text-faint);">Std. deviation of daily % change</div></div>
+      <div class="card"><div class="lbl" style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;">Average Daily Return</div><div class="val" id="indRet" style="font-size:20px;font-weight:800;margin-top:6px;">-</div><div class="note" style="font-size:12px;color:var(--text-faint);">Mean daily NEPSE % change</div></div>
+      <div class="card"><div class="lbl" style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;">Average Intraday Range</div><div class="val" id="indRange" style="font-size:20px;font-weight:800;margin-top:6px;">-</div><div class="note" style="font-size:12px;color:var(--text-faint);">Average high-low range vs. open</div></div>
+    </div>
+    <div class="card" style="margin-top:14px;">
+      <h3 style="margin-top:0;font-size:14px;">NEPSE Daily Market Table</h3>
+      <div id="dailyTableRoot"></div>
+    </div>
+  </section>
+
+  <section id="market-intelligence">
+    <h2>Market Intelligence</h2>
+    <p class="section-desc">Breadth, concentration and regime analytics beyond plain descriptive stats.</p>
+    <div class="grid grid-4" id="miGrid"></div>
+    <div class="card" style="margin-top:14px;">
+      <h3 style="margin-top:0;font-size:14px;">NEPSE vs. Moving Averages</h3>
+      <div id="miAveragesRoot"></div>
+    </div>
+  </section>
+
+  <section id="scanner">
+    <h2>Market Scanner</h2>
+    <div id="scannerFilterBar" class="no-print"></div>
+    <div id="scannerSectorFilterBar" class="no-print">
+      <div class="symbol-autocomplete" data-role="sector-ac-wrap">
+        <input type="text" id="scannerSectorInput" class="search-input" placeholder="Filter by sector&hellip;" autocomplete="off">
+        <div class="ac-dropdown" id="scannerSectorDropdown" hidden></div>
+      </div>
+    </div>
+    <div class="card"><div id="scannerTableRoot"></div></div>
+  </section>
+
+  <section id="stock-ranking">
+    <h2>Stock Ranking &mdash; Opportunity Score</h2>
+    <p class="section-desc">A 0-100 composite of momentum, volume confirmation, trend, VWAP position, 52-week position and liquidity. Descriptive ranking only &mdash; not investment advice. Click a row's score to see its factor breakdown.</p>
+    <div class="card"><div id="rankingTableRoot"></div></div>
+  </section>
+
+  <section id="sector-performance">
+    <h2>Sector Performance</h2>
+    <p class="section-desc">All sectors ranked by latest-session % change.</p>
+    <div class="card"><div id="sectorHeatmapChart" style="width:100%;" class="no-zoom-chart"></div></div>
+  </section>
+
+  <section id="sector-analysis">
+    <h2>Detailed Sector Analysis</h2>
+    <p class="section-desc">Select a sector to jump to its detailed breakdown. Relative Strength is the sector's % change minus the market (NEPSE) % change; Turnover Share is the sector's share of total market turnover.</p>
+    <div id="sectorFilterBar" class="no-print"></div>
+    <div id="sectorSections"></div>
+  </section>
+
+  <section id="insights">
+    <h2>Market Insights</h2>
+    <p class="section-desc">Key observations from the latest session. Descriptive only &mdash; not investment advice.</p>
+    <div id="sessionWarning"></div>
+    <ul class="obs-list" id="obsList"></ul>
+  </section>
+
+</main>
+
+<footer class="no-print">
+  <div id="footerText"></div>
+</footer>
+
+<button id="backToTop" class="no-print" title="Back to top">&#8593;</button>
+
+<script type="application/json" id="report-data">__REPORT_DATA_JSON__</script>
+<script>
+__REPORT_JS__
+</script>
+</body>
+</html>
+"""
+
+REPORT_JS = r"""
+const DATA = JSON.parse(document.getElementById('report-data').textContent);
+
+/* ---------------- formatting helpers ---------------- */
+function fmtNum(v, d){ d = (d===undefined)?2:d; return (v===null||v===undefined||isNaN(v)) ? '\u2014' : Number(v).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d}); }
+function fmtInt(v){ return (v===null||v===undefined||isNaN(v)) ? '\u2014' : Math.round(v).toLocaleString('en-US'); }
+function fmtPct(v){ return (v===null||v===undefined||isNaN(v)) ? '\u2014' : (v>=0?'+':'') + Number(v).toFixed(2)+'%'; }
+function fmtMoney(v){
+  if(v===null||v===undefined||isNaN(v)) return '\u2014';
+  const av = Math.abs(v);
+  if(av>=1e9) return (v/1e9).toFixed(2)+'B';
+  if(av>=1e6) return (v/1e6).toFixed(2)+'M';
+  if(av>=1e3) return (v/1e3).toFixed(2)+'K';
+  return v.toFixed(2);
+}
+function pctClass(v){ if(v===null||v===undefined||isNaN(v)) return ''; return v>=0?'pos':'neg'; }
+function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+/* ---------------- generic sortable/searchable table ---------------- */
+function DataTable(root, opts){
+  const columns = opts.columns, rows = opts.rows, pageSize = opts.pageSize || 10, search = opts.search !== false;
+  const state = { page:0, sortKey: opts.defaultSortKey || null, sortDir: opts.defaultSortDir || -1, query:'' };
+  // Only re-focus the search box on a render that was triggered by typing
+  // in that same box (see the 'input' listener below). Renders triggered
+  // by something else -- e.g. clicking a Market Scanner filter chip, which
+  // calls refreshScanner() -> a brand-new DataTable() -- must NOT steal
+  // focus into the search input; that was yanking the cursor into the
+  // search box whenever a user just clicked a filter/signal chip.
+  let focusSearchOnRender = false;
+
+  function filteredRows(){
+    let r = rows;
+    if(state.query){
+      const q = state.query.toLowerCase();
+      r = r.filter(row => columns.some(c => String(c.text(row)).toLowerCase().includes(q)));
+    }
+    if(state.sortKey){
+      const col = columns.find(c=>c.key===state.sortKey);
+      r = r.slice().sort((a,b)=>{
+        let av = col.sort ? col.sort(a) : col.text(a);
+        let bv = col.sort ? col.sort(b) : col.text(b);
+        if(av===null||av===undefined||Number.isNaN(av)) av = -Infinity;
+        if(bv===null||bv===undefined||Number.isNaN(bv)) bv = -Infinity;
+        if(av<bv) return -1*state.sortDir;
+        if(av>bv) return 1*state.sortDir;
+        return 0;
+      });
+    }
+    return r;
+  }
+
+  function render(){
+    const all = filteredRows();
+    const totalPages = Math.max(1, Math.ceil(all.length/pageSize));
+    state.page = Math.min(state.page, totalPages-1);
+    const pageRows = all.slice(state.page*pageSize, state.page*pageSize+pageSize);
+
+    let html = '';
+    if(search){
+      html += `<div class="table-tools"><input class="search-input" placeholder="Search ${rows.length} rows..." value="${escapeHtml(state.query)}" data-role="search"></div>`;
+    }
+    const wrapStyle = opts.scrollY ? ` style="max-height:${opts.scrollY};overflow-y:auto;"` : '';
+    html += `<div class="table-wrap"${wrapStyle}><table class="data-table"><thead><tr>`;
+    columns.forEach(c=>{
+      let arrow = '';
+      if(state.sortKey===c.key) arrow = `<span class="arrow">${state.sortDir===1?'\u25B2':'\u25BC'}</span>`;
+      html += `<th class="${c.num?'num':''}" data-key="${c.key}">${c.label}${arrow}</th>`;
+    });
+    html += '</tr></thead><tbody>';
+    if(pageRows.length===0){
+      html += `<tr><td colspan="${columns.length}"><div class="empty-note">No data available.</div></td></tr>`;
+    }
+    pageRows.forEach(row=>{
+      html += '<tr>';
+      columns.forEach(c=>{
+        const cls = (c.num?'num ':'') + (c.cellClass ? c.cellClass(row) : '');
+        html += `<td class="${cls}">${c.text(row)}</td>`;
+      });
+      html += '</tr>';
+    });
+    html += '</tbody></table></div>';
+    if(totalPages>1){
+      html += `<div class="pagination"><span>Page ${state.page+1} of ${totalPages} &middot; ${all.length} rows</span>
+        <button data-act="prev" ${state.page===0?'disabled':''}>&lsaquo;</button>
+        <button data-act="next" ${state.page===totalPages-1?'disabled':''}>&rsaquo;</button></div>`;
+    }
+    root.innerHTML = html;
+
+    const searchInput = root.querySelector('[data-role="search"]');
+    if(searchInput){
+      searchInput.addEventListener('input', e=>{
+        state.query = e.target.value; state.page = 0;
+        focusSearchOnRender = true;
+        render();
+      });
+      if(focusSearchOnRender){
+        searchInput.focus(); searchInput.setSelectionRange(state.query.length, state.query.length);
+      }
+    }
+    root.querySelectorAll('thead th').forEach(th=>{
+      th.addEventListener('click', ()=>{
+        const key = th.getAttribute('data-key');
+        if(state.sortKey===key){ state.sortDir *= -1; } else { state.sortKey = key; state.sortDir = 1; }
+        render();
+      });
+    });
+    const prevBtn = root.querySelector('[data-act="prev"]');
+    const nextBtn = root.querySelector('[data-act="next"]');
+    if(prevBtn) prevBtn.addEventListener('click', ()=>{ state.page--; render(); });
+    if(nextBtn) nextBtn.addEventListener('click', ()=>{ state.page++; render(); });
+  }
+  render();
+}
+
+/* ---------------- chart theme + registry ---------------- */
+const THEME_COLORS = {
+  light:{bg:'#FFFFFF', grid:'#E2E8F0', text:'#16324F', muted:'#667085', green:'#198754', red:'#C0392B', accent:'#16324F'},
+  dark:{bg:'#111A2B', grid:'#22304A', text:'#E7ECF3', muted:'#93A1B8', green:'#3DDC84', red:'#FF6B6B', accent:'#5B9BD5'}
+};
+function currentTheme(){ return document.documentElement.getAttribute('data-theme')||'light'; }
+const chartRegistry = new Map();
+function safeDraw(id, fn){
+  try { fn(); }
+  catch(e){
+    console.error('Chart render failed for ' + id, e);
+    const el = document.getElementById(id);
+    if(el) el.innerHTML = '<div class="empty-note">Chart unavailable (charting library did not load - check your internet connection).</div>';
+  }
+}
+function registerChart(id, drawFn){ chartRegistry.set(id, drawFn); safeDraw(id, drawFn); }
+function redrawAllCharts(){ chartRegistry.forEach((fn,id)=>safeDraw(id, fn)); }
+let _resizeTimer = null;
+window.addEventListener('resize', ()=>{
+  clearTimeout(_resizeTimer);
+  _resizeTimer = setTimeout(redrawAllCharts, 200);
+});
+
+function isMobileViewport(){ return window.innerWidth <= 640; }
+function baseLayout(extra){
+  const t = THEME_COLORS[currentTheme()];
+  const mobile = isMobileViewport();
+  return Object.assign({
+    margin: mobile ? {l:42,r:10,t:10,b:36} : {l:55,r:20,t:10,b:40},
+    paper_bgcolor:'transparent', plot_bgcolor:'transparent',
+    font:{color:t.muted, size: mobile ? 10 : 12}, showlegend:false,
+    xaxis:{gridcolor:t.grid, color:t.muted, zeroline:false},
+    yaxis:{gridcolor:t.grid, color:t.muted, zeroline:false},
+    hoverlabel:{bgcolor:t.bg,bordercolor:t.grid,font:{color:t.text}}
+  }, extra||{});
+}
+const PLOTLY_CONFIG = {responsive:true, displaylogo:false, modeBarButtonsToRemove:['lasso2d','select2d']};
+
+function drawLineChart(divId, dates, values, pct, opts){
+  opts = opts || {};
+  registerChart(divId, ()=>{
+    const t = THEME_COLORS[currentTheme()];
+    // responsiveDays lets the number of sessions shown depend on the
+    // current viewport, re-evaluated on every draw (including resize) --
+    // fewer, larger points on narrow mobile screens, more on wide screens.
+    let d = dates, values_ = values, pct_ = pct;
+    if(opts.responsiveDays){
+      const n = isMobileViewport() ? opts.responsiveDays.mobile : opts.responsiveDays.desktop;
+      d = dates.slice(-n); values_ = values.slice(-n); pct_ = pct.slice(-n);
+      if(opts.onDaysChange) opts.onDaysChange(d.length);
+    }
+    const dates_ = d;
+    const netUp = values_.filter(v=>v!==null).length>1 ? (values_[values_.length-1] >= values_.find(v=>v!==null)) : true;
+    const lineColor = t.accent;
+    const fillColor = netUp ? t.green : t.red;
+    const trace = {
+      x:dates_, y:values_, mode:'lines+markers', type:'scatter', fill:'tozeroy',
+      line:{color:lineColor,width:2.5, shape:'spline'}, marker:{size:6, color:lineColor},
+      fillcolor: fillColor + '18',
+      customdata:pct_, hovertemplate:'%{x}<br>NEPSE Index: %{y:,.2f}<br>Daily Change: %{customdata:+.2f}%<extra></extra>'
+    };
+    const yVals = values_.filter(v=>v!==null && v!==undefined);
+    const yMin = Math.min(...yVals), yMax = Math.max(...yVals);
+    const pad = (yMax-yMin)*0.15 || yMax*0.02 || 1;
+    const mobile = isMobileViewport();
+    const xAxis = {
+      // type:'category' forces Plotly to show dates_ verbatim as labels
+      // instead of auto-detecting/parsing them as a date axis (which is
+      // what was silently inventing wrong years before).
+      type:'category',
+      gridcolor:t.grid, color:t.muted, tickangle:-45, automargin:true,
+      nticks: mobile ? 6 : undefined
+    };
+    const yAxis = {gridcolor:t.grid, color:t.muted, range:[yMin-pad, yMax+pad*1.6]};
+    let config = PLOTLY_CONFIG;
+    if(opts.disableZoom){
+      xAxis.fixedrange = true; yAxis.fixedrange = true;
+      config = Object.assign({}, PLOTLY_CONFIG, {displayModeBar:false, scrollZoom:false, doubleClick:false});
+    }
+    Plotly.newPlot(divId, [trace], baseLayout({dragmode:opts.disableZoom?false:undefined, xaxis:xAxis, yaxis:yAxis}), config).then(gd=>{
+      if(opts.disableZoom){
+        // Belt-and-suspenders: some Plotly builds re-inject the modebar on
+        // hover even with displayModeBar:false, so strip it after render too.
+        const mb = gd.querySelector('.modebar-container');
+        if(mb) mb.remove();
+      }
+    });
+  });
+}
+
+function drawHBarChart(divId, y, x, colors_, height){
+  registerChart(divId, ()=>{
+    const t = THEME_COLORS[currentTheme()];
+    const trace = { x:x, y:y, type:'bar', orientation:'h', marker:{color: colors_} };
+    const layout = baseLayout({
+      dragmode:false,
+      margin:{l:150,r:30,t:10,b:35},
+      yaxis:{gridcolor:t.grid, color:t.muted, automargin:true, fixedrange:true},
+      xaxis:{gridcolor:t.grid, color:t.muted, zeroline:true, zerolinecolor:t.grid, fixedrange:true}
+    });
+    const config = Object.assign({}, PLOTLY_CONFIG, {displayModeBar:false, scrollZoom:false, doubleClick:false});
+    document.getElementById(divId).style.height = (height || (Math.max(240, y.length*26+60))) + 'px';
+    Plotly.newPlot(divId, [trace], layout, config).then(gd=>{
+      const mb = gd.querySelector('.modebar-container');
+      if(mb) mb.remove();
+    });
+  });
+}
+
+
+/* ---------------- header / meta ---------------- */
+function renderHeader(){
+  document.title = 'NEPSE Market Summary - ' + DATA.meta.report_date;
+  document.getElementById('hdrSubtitle').textContent = DATA.meta.report_date_long;
+  document.getElementById('hdrDate').textContent = DATA.meta.report_date;
+  document.getElementById('hdrPrep').textContent = DATA.meta.prepared_by;
+  document.getElementById('hdrSession').textContent = DATA.meta.latest_session;
+  document.getElementById('hdrUpdated').textContent = DATA.meta.generated_at;
+  document.getElementById('footerText').innerHTML =
+    `NEPSE Market Summary &middot; Prepared by ${escapeHtml(DATA.meta.prepared_by)} &middot; Report date: ${escapeHtml(DATA.meta.report_date)} &middot; Generated ${escapeHtml(DATA.meta.generated_at)}`;
+}
+
+/* ---------------- KPI cards ---------------- */
+const KPI_ICONS = {
+  'NEPSE Index':'\u25C9', 'Point Change':'\u0394', 'Percentage Change':'%',
+  'Turnover':'\u20A8', 'Intraday Range':'\u2195', 'Daily Volatility':'\u26A1',
+  'Average Daily Return':'\u2211', 'Avg. Intraday Range':'\u2195'
+};
+function renderKPIs(){
+  const grid = document.getElementById('kpiGrid');
+  grid.innerHTML = DATA.kpis.map(k=>{
+    const cls = k.positive===null ? '' : (k.positive ? 'pos' : 'neg');
+    return `<div class="card kpi">
+      <span class="icon">${KPI_ICONS[k.label]||'\u25CF'}</span>
+      <div class="lbl">${escapeHtml(k.label)}</div>
+      <div class="val ${cls}">${escapeHtml(k.value)}</div>
+      <div class="note">${escapeHtml(k.note)}</div>
+    </div>`;
+  }).join('');
+}
+
+/* ---------------- executive summary ---------------- */
+function renderExec(){
+  const m = DATA.market_read;
+  const up = m.direction === 'advanced';
+  document.getElementById('execCard').innerHTML = `
+    <div class="exec-badge" style="background:${up?'var(--green-bg)':'var(--red-bg)'};color:${up?'var(--green)':'var(--red)'};">${up?'\u25B2':'\u25BC'}</div>
+    <div class="exec-text">
+      NEPSE <b>${m.direction}</b> to <b>${fmtNum(m.close)}</b>, recording a
+      <b class="${pctClass(m.pct_change)}">${fmtPct(m.pct_change)}</b> move
+      (<b class="${pctClass(m.point_change)}">${fmtNum(m.point_change,2)}</b> points).
+      Turnover stood at <b>${escapeHtml(m.turnover_display)}</b> on the session of
+      <b>${escapeHtml(DATA.meta.latest_session)}</b>.
+    </div>`;
+}
+
+/* ---------------- NEPSE chart + indicators + daily table ---------------- */
+function renderMarketChart(){
+  const c = DATA.nepse_chart;
+  // Show fewer sessions on narrow/mobile screens and more on wide screens
+  // so points stay readable either way; re-evaluated on every redraw
+  // (including on resize) inside drawLineChart via responsiveDays.
+  drawLineChart('nepseChart', c.dates, c.close, c.pct, {
+    disableZoom:true,
+    responsiveDays:{ mobile:7, desktop:15 },
+    onDaysChange: n => {
+      document.getElementById('chartDaysDesc').textContent =
+        `NEPSE index over the last ${n} trading session${n===1?'':'s'}. Hover any point for the index level and daily % change.`;
+    }
+  });
+  document.getElementById('indVol').textContent = fmtNum(DATA.indicators.daily_volatility)+'%';
+  document.getElementById('indRet').textContent = fmtPct(DATA.indicators.average_return);
+  document.getElementById('indRet').className = 'val ' + pctClass(DATA.indicators.average_return);
+  document.getElementById('indRange').textContent = fmtNum(DATA.indicators.average_intraday_range)+'%';
+
+  DataTable(document.getElementById('dailyTableRoot'), {
+    pageSize: 10, search:false,
+    defaultSortKey:'date_sort', defaultSortDir:-1,
+    columns:[
+      {key:'date_sort', label:'Date', text:r=>r.date, sort:r=>r.date_sort},
+      {key:'open', label:'Open', num:true, text:r=>fmtNum(r.open), sort:r=>r.open},
+      {key:'high', label:'High', num:true, text:r=>fmtNum(r.high), sort:r=>r.high},
+      {key:'low', label:'Low', num:true, text:r=>fmtNum(r.low), sort:r=>r.low},
+      {key:'close', label:'Close', num:true, text:r=>fmtNum(r.close), sort:r=>r.close},
+      {key:'point_chg', label:'Point Chg.', num:true, text:r=>fmtNum(r.point_chg), sort:r=>r.point_chg, cellClass:r=>pctClass(r.point_chg)},
+      {key:'pct_chg', label:'% Chg.', num:true, text:r=>fmtPct(r.pct_chg), sort:r=>r.pct_chg, cellClass:r=>pctClass(r.pct_chg)},
+      {key:'turnover', label:'Turnover', num:true, text:r=>fmtMoney(r.turnover), sort:r=>r.turnover},
+    ],
+    rows: DATA.daily_table
+  });
+}
+
+/* ---------------- scanner: shared rank-table column/row helpers ----
+   (Top Gainers/Losers/Volume/Turnover/52-Week used to be their own
+   sections; they now live as tabs inside the Market Scanner, so the
+   report doesn't carry the same data twice. All go through DataTable
+   with a pageSize below their row count so the Page X of Y / prev-next
+   footer shows, same as the Scanner's signal tables. -------------- */
+const SCANNER_CURATED_PAGE_SIZE = 8;
+
+function stockCols(){
+  return [
+    {key:'rank', label:'#', num:true, text:r=>r.rank, sort:r=>r.rank},
+    {key:'symbol', label:'Symbol', text:r=>`<b>${escapeHtml(r.symbol)}</b>`, sort:r=>r.symbol},
+    {key:'ltp', label:'LTP', num:true, text:r=>fmtNum(r.ltp), sort:r=>r.ltp},
+    {key:'pct', label:'% Chg.', num:true, text:r=>fmtPct(r.pct), sort:r=>r.pct, cellClass:r=>pctClass(r.pct)},
+    {key:'volume', label:'Volume', num:true, text:r=>fmtInt(r.volume), sort:r=>r.volume},
+    {key:'turnover', label:'Turnover', num:true, text:r=>fmtMoney(r.turnover), sort:r=>r.turnover},
+    {key:'trans', label:'Trans.', num:true, text:r=>fmtInt(r.trans), sort:r=>r.trans},
+  ];
+}
+function renderRankTable(root, rows){
+  DataTable(root, { pageSize: SCANNER_CURATED_PAGE_SIZE, search:false, columns: stockCols(), rows: rows });
+}
+function rankedValueCols(kind){
+  return [
+    {key:'rank', label:'#', num:true, text:r=>r.rank, sort:r=>r.rank},
+    {key:'symbol', label:'Symbol', text:r=>`<b>${escapeHtml(r.symbol)}</b>`, sort:r=>r.symbol},
+    {key:'value', label: kind==='volume'?'Volume':'Turnover', num:true, text:r=> kind==='volume' ? fmtInt(r.value) : fmtMoney(r.value), sort:r=>r.value},
+    {key:'pct', label:'% Chg.', num:true, text:r=>fmtPct(r.pct), sort:r=>r.pct, cellClass:r=>pctClass(r.pct)},
+    {key:'ltp', label:'LTP', num:true, text:r=>fmtNum(r.ltp), sort:r=>r.ltp},
+    {key: kind==='volume'?'turnover':'volume', label: kind==='volume'?'Turnover':'Volume', num:true,
+      text:r=> kind==='volume' ? fmtMoney(r.turnover) : fmtInt(r.volume), sort:r=> kind==='volume'?r.turnover:r.volume},
+    {key:'trans', label:'Trans.', num:true, text:r=>fmtInt(r.trans), sort:r=>r.trans},
+  ];
+}
+function renderRankedValueTable(root, rows, kind){
+  DataTable(root, { pageSize: SCANNER_CURATED_PAGE_SIZE, search:false, columns: rankedValueCols(kind), rows: rows });
+}
+// kind: 'high' or 'low' -- controls both the column label and, importantly,
+// the +/- sign on the price-vs-52W column. A stock's distance from its
+// 52W HIGH is naturally positive when it's *below* the high (so that
+// reads as "-X%"); a stock's distance from its 52W LOW is naturally
+// positive when it's *above* the low (so that must read as "+X%").
+// Previously both tables used the same "-" for a positive distance,
+// which was correct for the High table but showed the wrong sign
+// (backwards) on the Low table.
+function week52Cols(kind){
+  const label = kind==='high' ? '52W High' : '52W Low';
+  function position(r){
+    if(r.wk_high!==null && r.wk_low!==null && r.wk_high>r.wk_low && r.ltp!==null){
+      return Math.max(0, Math.min(100, (r.ltp - r.wk_low) / (r.wk_high - r.wk_low) * 100));
+    }
+    return null;
+  }
+  return [
+    {key:'symbol', label:'Symbol', text:r=>`<b>${escapeHtml(r.symbol)}</b>`, sort:r=>r.symbol},
+    {key:'ltp', label:'LTP', num:true, text:r=>fmtNum(r.ltp), sort:r=>r.ltp},
+    {key:'price', label:label, num:true, text:r=>{
+        if(r.distance===null || r.distance===undefined) return '\u2014';
+        const sign = kind==='high' ? (r.distance>=0?'-':'+') : (r.distance>=0?'+':'-');
+        return `${fmtNum(r.price)} (${sign}${fmtNum(Math.abs(r.distance),1)}%)`;
+      }, sort:r=>r.distance},
+    {key:'pct', label:'% Chg.', num:true, text:r=>fmtPct(r.pct), sort:r=>r.pct, cellClass:r=>pctClass(r.pct)},
+    {key:'position', label:'Position', text:r=>{
+        const pos = position(r);
+        return pos===null ? '\u2014' : `<div class="pos-bar"><i style="left:calc(${pos}% - 1px);"></i></div>`;
+      }, sort:r=>position(r)},
+  ];
+}
+// Shared symbol-autocomplete search box, used everywhere in the Scanner
+// so every tab (All, signal filters, Near 52-Week High/Low) has the same
+// look and behavior instead of some tabs using the plain DataTable search
+// box and others using a dropdown. Suggestions narrow as you type; picking
+// one (or typing an exact match) filters the table down to that stock, and
+// clearing the box restores the full list. `renderTable(tableRoot, rows)`
+// is called to (re)draw the table itself for the current filtered set.
+function renderSymbolAutocomplete(root, rows, renderTable){
+  root.innerHTML = `
+    <div class="symbol-autocomplete" data-role="ac-wrap">
+      <input type="text" class="search-input" placeholder="Search symbol&hellip;" autocomplete="off" data-role="ac-input">
+      <div class="ac-dropdown" data-role="ac-dropdown" hidden></div>
+    </div>
+    <div data-role="ac-table-inner"></div>`;
+
+  const input = root.querySelector('[data-role="ac-input"]');
+  const dropdown = root.querySelector('[data-role="ac-dropdown"]');
+  const tableRoot = root.querySelector('[data-role="ac-table-inner"]');
+
+  function draw(filtered){ renderTable(tableRoot, filtered); }
+  function closeDropdown(){ dropdown.hidden = true; dropdown.innerHTML = ''; }
+  function matchesFor(q){ return rows.filter(r=>r.symbol.toLowerCase().includes(q)); }
+
+  draw(rows);
+
+  input.addEventListener('input', ()=>{
+    const q = input.value.trim().toLowerCase();
+    if(!q){ closeDropdown(); draw(rows); return; }
+    const matches = matchesFor(q);
+    const suggestions = matches.slice(0, 8);
+    dropdown.hidden = false;
+    dropdown.innerHTML = suggestions.length
+      ? suggestions.map(m=>`<div class="ac-item" data-symbol="${escapeHtml(m.symbol)}"><b>${escapeHtml(m.symbol)}</b><span class="ac-sector">${escapeHtml(m.sector||'')}</span></div>`).join('')
+      : `<div class="ac-empty">No matching symbol</div>`;
+    draw(matches);
+  });
+
+  dropdown.addEventListener('mousedown', e=>{
+    // mousedown (not click) so this fires before the input's blur handler closes the dropdown
+    const item = e.target.closest('.ac-item');
+    if(!item) return;
+    const sym = item.getAttribute('data-symbol');
+    input.value = sym;
+    closeDropdown();
+    draw(rows.filter(r=>r.symbol===sym));
+  });
+
+  input.addEventListener('focus', ()=>{ if(input.value.trim()) input.dispatchEvent(new Event('input')); });
+  input.addEventListener('blur', ()=> closeDropdown());
+}
+function renderWeek52Table(root, rows, kind){
+  if(!rows.length){ root.innerHTML = '<div class="empty-note">No 52-week data available.</div>'; return; }
+  renderSymbolAutocomplete(root, rows, (tableRoot, filtered)=>{
+    DataTable(tableRoot, { pageSize: SCANNER_CURATED_PAGE_SIZE, search:false, columns: week52Cols(kind), rows: filtered });
+  });
+}
+
+
+/* ---------------- sector performance heatmap ---------------- */
+function renderSectorHeatmap(){
+  const ranked = DATA.sector_breadth.ranked.slice().sort((a,b)=>a.pct-b.pct); // ascending for horizontal bar (top = highest)
+  const t = THEME_COLORS[currentTheme()];
+  const colors_ = ranked.map(r=> r.pct>=0 ? t.green : t.red);
+  drawHBarChart('sectorHeatmapChart', ranked.map(r=>r.sector), ranked.map(r=>r.pct), colors_, Math.max(280, ranked.length*30+60));
+}
+
+/* ---------------- sector filter + detail sections ---------------- */
+let activeSectorKey = 'all';
+function renderSectorFilterBar(){
+  const bar = document.getElementById('sectorFilterBar');
+  let html = `<button class="chip-btn active" data-key="all">All</button>`;
+  DATA.sectors.forEach(s=>{ html += `<button class="chip-btn" data-key="${s.key}">${escapeHtml(s.name)}</button>`; });
+  bar.innerHTML = html;
+  bar.querySelectorAll('.chip-btn').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      bar.querySelectorAll('.chip-btn').forEach(b=>b.classList.remove('active'));
+      btn.classList.add('active');
+      const key = btn.getAttribute('data-key');
+      activeSectorKey = key;
+      if(key==='all'){ document.getElementById('sector-analysis').scrollIntoView({behavior:'smooth'}); }
+      else { document.getElementById('sector-'+key).scrollIntoView({behavior:'smooth'}); }
+    });
+  });
+}
+function renderSectorSections(){
+  const root = document.getElementById('sectorSections');
+  root.innerHTML = DATA.sectors.map(s=>`
+    <div class="card sector-card" id="sector-${s.key}">
+      <div class="sector-card-head">
+        <h3>${escapeHtml(s.name)}</h3>
+        <span class="rank-badge">Rank #${s.rank||'-'} of ${DATA.sectors.length}</span>
+      </div>
+      <div class="sector-stats">
+        <div><span>Index Level</span><b>${fmtNum(s.index_level)}</b></div>
+        <div><span>% Change</span><b class="${pctClass(s.pct_change)}">${fmtPct(s.pct_change)}</b></div>
+        <div><span>Relative Strength</span><b class="${pctClass(s.relative_strength)}">${s.relative_strength===null?'\u2014':fmtPct(s.relative_strength)}</b></div>
+        <div><span>Turnover</span><b>${fmtMoney(s.turnover)}</b></div>
+        <div><span>Turnover Share</span><b>${s.turnover_concentration_pct===null?'\u2014':fmtNum(s.turnover_concentration_pct,1)+'%'}</b></div>
+        <div><span>Advancers</span><b class="pos">${s.advancers}</b></div>
+        <div><span>Decliners</span><b class="neg">${s.decliners}</b></div>
+        <div><span>Unchanged</span><b>${s.unchanged}</b></div>
+      </div>
+      <p class="section-desc" id="sectorChartDesc_${s.key}" style="margin:2px 0 8px;"></p>
+      <div id="sectorChart_${s.key}" style="width:100%;height:260px;" class="no-zoom-chart"></div>
+      <div class="leader-line">
+        ${s.leader_volume ? `Highest volume: <b>${escapeHtml(s.leader_volume.symbol)}</b> (${fmtInt(s.leader_volume.volume)} shares)` : ''}
+        ${s.leader_turnover ? ` &nbsp;&middot;&nbsp; Highest turnover: <b>${escapeHtml(s.leader_turnover.symbol)}</b> (${fmtMoney(s.leader_turnover.turnover)})` : ''}
+      </div>
+      <h4 style="font-size:13px;margin:14px 0 8px;">Top Movers</h4>
+      <div id="sectorMovers_${s.key}"></div>
+    </div>
+  `).join('');
+
+  DATA.sectors.forEach(s=>{
+    // Same zoom-disabled / responsive-days behavior as the main NEPSE chart:
+    // 7 sessions on narrow/mobile screens, 15 on wider screens.
+    drawLineChart('sectorChart_'+s.key, s.chart.dates, s.chart.close, s.chart.pct, {
+      disableZoom:true,
+      responsiveDays:{ mobile:7, desktop:15 },
+      onDaysChange: n => {
+        const el = document.getElementById('sectorChartDesc_'+s.key);
+        if(el) el.textContent = `${s.name} index over the last ${n} trading session${n===1?'':'s'}.`;
+      }
+    });
+    const moversRoot = document.getElementById('sectorMovers_'+s.key);
+    if(!s.movers.length){
+      moversRoot.innerHTML = '<div class="empty-note">No stock-level data available for this sector on the latest trading date.</div>';
+      return;
+    }
+    DataTable(moversRoot, {
+      pageSize:8, search:true,
+      columns:[
+        {key:'symbol', label:'Symbol', text:r=>`<b>${escapeHtml(r.symbol)}</b>`, sort:r=>r.symbol},
+        {key:'ltp', label:'LTP', num:true, text:r=>fmtNum(r.ltp), sort:r=>r.ltp},
+        {key:'pct', label:'% Chg.', num:true, text:r=>fmtPct(r.pct), sort:r=>r.pct, cellClass:r=>pctClass(r.pct)},
+        {key:'volume', label:'Volume', num:true, text:r=>fmtInt(r.volume), sort:r=>r.volume},
+        {key:'turnover', label:'Turnover', num:true, text:r=>fmtMoney(r.turnover), sort:r=>r.turnover},
+        {key:'wk_high', label:'52W High', num:true, text:r=>fmtNum(r.wk_high), sort:r=>r.wk_high},
+        {key:'wk_low', label:'52W Low', num:true, text:r=>fmtNum(r.wk_low), sort:r=>r.wk_low},
+      ],
+      rows: s.movers
+    });
+  });
+}
+
+/* ---------------- market scanner ----------------
+   Two kinds of tabs share one table area:
+   - SCANNER_CURATED_TABS: every stock ranked by Gainers, Losers,
+     Volume, Turnover, or Near 52-Week High/Low, paginated 8 rows per
+     page -- these replace the old standalone sections and the raw
+     "Up"/"Down"/"Near 52W High/Low" full-list filters.
+   - everything else: the remaining Activity_Signal values (Strong Up,
+     Strong Down, Up/Down (Unconfirmed), High Volume, Neutral), which
+     still filter the full stock universe as before.
+------------------------------------------------------------------ */
+const SCANNER_CURATED_TABS = ['Top Gainers', 'Top Losers', 'Top Volume', 'Top Turnover', 'Near 52 Week High', 'Near 52 Week Low'];
+// Raw signals folded into the curated tabs above -- no longer shown
+// as their own full-list filter chip.
+const SCANNER_SIGNALS_HIDDEN = new Set(['Up', 'Down', 'Near 52 Week High', 'Near 52 Week Low']);
+
+let scannerTab = 'All';
+// Free-text sector filter, applied on top of whichever tab is active --
+// ranked tabs, signal tabs, and the 52-week watchlists all carry a
+// `sector` field on every row, so one substring check covers all of them.
+let scannerSectorQuery = '';
+function bySector(rows){
+  return scannerSectorQuery ? rows.filter(r => (r.sector||'').toLowerCase().includes(scannerSectorQuery)) : rows;
+}
+
+function refreshScanner(){
+  const root = document.getElementById('scannerTableRoot');
+  if(scannerTab === 'Top Gainers') return renderRankTable(root, bySector(DATA.scanner_gainers));
+  if(scannerTab === 'Top Losers') return renderRankTable(root, bySector(DATA.scanner_losers));
+  if(scannerTab === 'Top Volume') return renderRankedValueTable(root, bySector(DATA.scanner_top_volume), 'volume');
+  if(scannerTab === 'Top Turnover') return renderRankedValueTable(root, bySector(DATA.scanner_top_turnover), 'turnover');
+  if(scannerTab === 'Near 52 Week High') return renderWeek52Table(root, bySector(DATA.scanner_week52.high), 'high');
+  if(scannerTab === 'Near 52 Week Low') return renderWeek52Table(root, bySector(DATA.scanner_week52.low), 'low');
+
+  const rows = bySector(scannerTab==='All' ? DATA.scanner_stocks : DATA.scanner_stocks.filter(r=>r.signal===scannerTab));
+  renderScannerAutocomplete(root, rows);
+}
+
+// Mode 1 of the Market Scanner search: the normal paginated, sortable,
+// multi-stock table (unchanged design/columns) -- shown whenever the
+// search box is empty.
+function renderScannerTable(root, rows){
+  DataTable(root, {
+    pageSize: SCANNER_CURATED_PAGE_SIZE, search:false,
+    columns:[
+      {key:'symbol', label:'Symbol', text:r=>`<b>${escapeHtml(r.symbol)}</b>${r.data_suspect?'<span class="data-suspect-flag" title="Turnover is inconsistent with Volume \u00d7 VWAP for this row">&#9888;</span>':''}`, sort:r=>r.symbol},
+      {key:'sector', label:'Sector', text:r=>escapeHtml(r.sector), sort:r=>r.sector},
+      {key:'ltp', label:'LTP', num:true, text:r=>fmtNum(r.ltp), sort:r=>r.ltp},
+      {key:'pct', label:'% Chg.', num:true, text:r=>fmtPct(r.pct), sort:r=>r.pct, cellClass:r=>pctClass(r.pct)},
+      {key:'volume', label:'Volume', num:true, text:r=>fmtInt(r.volume), sort:r=>r.volume},
+      {key:'turnover', label:'Turnover', num:true, text:r=>fmtMoney(r.turnover), sort:r=>r.turnover},
+      {key:'volume_ratio', label:'Vol. Ratio', num:true, text:r=>r.volume_ratio!==null?fmtNum(r.volume_ratio,2)+'x':'\u2014', sort:r=>r.volume_ratio},
+      {key:'rsi14', label:'RSI(14)', num:true, text:r=>r.rsi14!==null&&r.rsi14!==undefined?fmtNum(r.rsi14,1):'\u2014', sort:r=>r.rsi14},
+      {key:'opportunity_score', label:'Score', num:true, text:r=>r.opportunity_score!==null&&r.opportunity_score!==undefined?fmtNum(r.opportunity_score,1):'\u2014', sort:r=>r.opportunity_score},
+      {key:'signal', label:'Signal', text:r=>`<span style="font-size:11px;font-weight:700;">${escapeHtml(r.signal)}</span>`, sort:r=>r.signal},
+    ],
+    rows: rows
+  });
+}
+
+// Where the current LTP sits between the 52-week low (0%) and high (100%),
+// clamped to that range. Returns null when either bound is missing/invalid.
+function stockDetailsPosition(stock){
+  if(stock.wk_high===null||stock.wk_high===undefined||stock.wk_low===null||stock.wk_low===undefined||
+     stock.ltp===null||stock.ltp===undefined||stock.wk_high<=stock.wk_low){
+    return null;
+  }
+  const pos = (stock.ltp - stock.wk_low) / (stock.wk_high - stock.wk_low) * 100;
+  return Math.max(0, Math.min(100, pos));
+}
+function stockPositionLabel(pos){
+  if(pos===null) return '\u2014';
+  if(pos<=20) return 'Near 52-Week Low';
+  if(pos<=40) return 'Lower Range';
+  if(pos<=60) return 'Mid Range';
+  if(pos<=80) return 'Upper Range';
+  return 'Near 52-Week High';
+}
+// Mode 2 of the Market Scanner search: a single-script "Stock Details"
+// Key | Value table, shown once the search box resolves to exactly one
+// symbol. Built only from fields the Scanner already computes elsewhere
+// (same as its own columns, plus 52-week high/low and the derived
+// position) -- no new financial metrics are introduced.
+function renderStockDetails(root, stock){
+  const pos = stockDetailsPosition(stock);
+  const kv = [
+    ['Symbol', `<b>${escapeHtml(stock.symbol)}</b>`],
+    ['Sector', escapeHtml(stock.sector||'\u2014')],
+    ['LTP', fmtNum(stock.ltp)],
+    ['% Change', `<span class="${pctClass(stock.pct)}">${fmtPct(stock.pct)}</span>`],
+    ['Volume', fmtInt(stock.volume)],
+    ['Turnover', fmtMoney(stock.turnover)],
+    ['Vol. Ratio', (stock.volume_ratio!==null&&stock.volume_ratio!==undefined)?fmtNum(stock.volume_ratio,2)+'x':'\u2014'],
+    ['RSI(14)', (stock.rsi14!==null&&stock.rsi14!==undefined)?fmtNum(stock.rsi14,1):'\u2014'],
+    ['Score', (stock.opportunity_score!==null&&stock.opportunity_score!==undefined)?fmtNum(stock.opportunity_score,1):'\u2014'],
+    ['Signal', `<span style="font-size:11px;font-weight:700;">${escapeHtml(stock.signal)}</span>`],
+    ['52-Week High', fmtNum(stock.wk_high)],
+    ['52-Week Low', fmtNum(stock.wk_low)],
+    ['Current Stock Position', pos===null?'\u2014':`${fmtNum(pos,0)}% &mdash; ${stockPositionLabel(pos)}`],
+  ];
+  let html = `<div class="table-wrap"><table class="data-table stock-details-table">
+    <thead>
+      <tr><th colspan="2">Stock Details &mdash; ${escapeHtml(stock.symbol)}</th></tr>
+      <tr><th>Key</th><th>Value</th></tr>
+    </thead><tbody>`;
+  kv.forEach(([k,v])=>{ html += `<tr><td>${k}</td><td>${v}</td></tr>`; });
+  html += '</tbody></table></div>';
+  root.innerHTML = html;
+}
+// Market Scanner's own search box: doubles as a script lookup. An empty
+// query keeps the normal paginated multi-stock table (Mode 1); a query
+// that resolves to exactly one symbol (exact match, or a unique partial
+// match) swaps it for the single-script Stock Details table (Mode 2); a
+// query matching nothing shows "Script not found" -- unrelated stocks are
+// never shown while a specific symbol is being searched. Mirrors
+// renderSymbolAutocomplete's dropdown UI, but the two render targets
+// differ enough (table vs. key/value) that it isn't reused as-is.
+function renderScannerAutocomplete(root, rows){
+  root.innerHTML = `
+    <div class="symbol-autocomplete" data-role="ac-wrap">
+      <input type="text" class="search-input" placeholder="Search symbol&hellip;" autocomplete="off" data-role="ac-input">
+      <div class="ac-dropdown" data-role="ac-dropdown" hidden></div>
+    </div>
+    <div data-role="ac-table-inner"></div>`;
+
+  const input = root.querySelector('[data-role="ac-input"]');
+  const dropdown = root.querySelector('[data-role="ac-dropdown"]');
+  const tableRoot = root.querySelector('[data-role="ac-table-inner"]');
+
+  function closeDropdown(){ dropdown.hidden = true; dropdown.innerHTML = ''; }
+  function matchesFor(q){ return rows.filter(r=>r.symbol.toLowerCase().includes(q)); }
+
+  function draw(){
+    const q = input.value.trim().toLowerCase();
+    if(!q){ renderScannerTable(tableRoot, rows); return; }
+    const exact = rows.find(r=>r.symbol.toLowerCase()===q);
+    if(exact){ renderStockDetails(tableRoot, exact); return; }
+    const matches = matchesFor(q);
+    if(matches.length===1){ renderStockDetails(tableRoot, matches[0]); return; }
+    if(matches.length===0){ tableRoot.innerHTML = '<div class="empty-note">Script not found.</div>'; return; }
+    tableRoot.innerHTML = '<div class="empty-note">Multiple symbols match &mdash; keep typing or pick one below.</div>';
+  }
+
+  draw();
+
+  input.addEventListener('input', ()=>{
+    const q = input.value.trim().toLowerCase();
+    if(!q){ closeDropdown(); draw(); return; }
+    const matches = matchesFor(q);
+    const suggestions = matches.slice(0, 8);
+    dropdown.hidden = false;
+    dropdown.innerHTML = suggestions.length
+      ? suggestions.map(m=>`<div class="ac-item" data-symbol="${escapeHtml(m.symbol)}"><b>${escapeHtml(m.symbol)}</b><span class="ac-sector">${escapeHtml(m.sector||'')}</span></div>`).join('')
+      : `<div class="ac-empty">No matching symbol</div>`;
+    draw();
+  });
+
+  dropdown.addEventListener('mousedown', e=>{
+    // mousedown (not click) so this fires before the input's blur handler closes the dropdown
+    const item = e.target.closest('.ac-item');
+    if(!item) return;
+    const sym = item.getAttribute('data-symbol');
+    input.value = sym;
+    closeDropdown();
+    draw();
+  });
+
+  input.addEventListener('focus', ()=>{ if(input.value.trim()) input.dispatchEvent(new Event('input')); });
+  input.addEventListener('blur', ()=> closeDropdown());
+}
+function renderScanner(){
+  const remainingSignals = [...new Set(DATA.scanner_stocks.map(r=>r.signal))].filter(s=>!SCANNER_SIGNALS_HIDDEN.has(s));
+  const tabs = ['All', ...SCANNER_CURATED_TABS, ...remainingSignals];
+  const bar = document.getElementById('scannerFilterBar');
+  bar.innerHTML = tabs.map(s=>`<button class="chip-btn ${s==='All'?'active':''}" data-sig="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join('');
+  bar.querySelectorAll('.chip-btn').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      bar.querySelectorAll('.chip-btn').forEach(b=>b.classList.remove('active'));
+      btn.classList.add('active');
+      scannerTab = btn.getAttribute('data-sig');
+      refreshScanner();
+    });
+  });
+  const sectorInput = document.getElementById('scannerSectorInput');
+  const sectorDropdown = document.getElementById('scannerSectorDropdown');
+  const allSectors = [...new Set(DATA.scanner_stocks.map(r=>r.sector).filter(Boolean))].sort();
+
+  function closeSectorDropdown(){ sectorDropdown.hidden = true; sectorDropdown.innerHTML = ''; }
+
+  sectorInput.addEventListener('input', ()=>{
+    const q = sectorInput.value.trim().toLowerCase();
+    scannerSectorQuery = q;
+    if(!q){ closeSectorDropdown(); refreshScanner(); return; }
+    const suggestions = allSectors.filter(s=>s.toLowerCase().includes(q)).slice(0, 8);
+    sectorDropdown.hidden = false;
+    sectorDropdown.innerHTML = suggestions.length
+      ? suggestions.map(s=>`<div class="ac-item" data-sector="${escapeHtml(s)}"><b>${escapeHtml(s)}</b></div>`).join('')
+      : `<div class="ac-empty">No matching sector</div>`;
+    refreshScanner();
+  });
+  sectorDropdown.addEventListener('mousedown', e=>{
+    // mousedown (not click) so this fires before the input's blur handler closes the dropdown
+    const item = e.target.closest('.ac-item');
+    if(!item) return;
+    const sec = item.getAttribute('data-sector');
+    sectorInput.value = sec;
+    scannerSectorQuery = sec.toLowerCase();
+    closeSectorDropdown();
+    refreshScanner();
+  });
+  sectorInput.addEventListener('focus', ()=>{ if(sectorInput.value.trim()) sectorInput.dispatchEvent(new Event('input')); });
+  sectorInput.addEventListener('blur', ()=> closeSectorDropdown());
+  refreshScanner();
+}
+
+/* ---------------- observations ---------------- */
+function renderObservations(){
+  document.getElementById('obsList').innerHTML = DATA.observations.map(o=>`<li>${escapeHtml(o)}</li>`).join('');
+  const warnRoot = document.getElementById('sessionWarning');
+  if(DATA.meta.session_dates_consistent === false){
+    warnRoot.innerHTML = `<div class="warning-banner">&#9888;&nbsp; The NEPSE index session (${escapeHtml(DATA.meta.latest_session)}) and the stock-level session (${escapeHtml(DATA.meta.stock_session)}) do not match &mdash; figures drawn from each source refer to different trading days.</div>`;
+  } else {
+    warnRoot.innerHTML = '';
+  }
+}
+
+/* ---------------- market intelligence ---------------- */
+function miStatCard(label, value, note){
+  return `<div class="card kpi mi-stat"><div class="lbl">${escapeHtml(label)}</div><div class="val">${value}</div>${note?`<div class="note">${note}</div>`:''}</div>`;
+}
+function renderMarketIntelligence(){
+  const mi = DATA.market_intelligence;
+  if(!mi){ return; }
+  const grid = document.getElementById('miGrid');
+  const adRatio = mi.ad_ratio===null ? '\u2014' : fmtNum(mi.ad_ratio,2);
+  const breadthPct = mi.breadth_pct===null ? '\u2014' : fmtNum(mi.breadth_pct,1)+'%';
+  const conc = mi.turnover_concentration_top5_pct===null ? '\u2014' : fmtNum(mi.turnover_concentration_top5_pct,1)+'%';
+  const vol20 = mi.volatility_20d_pct===null ? '\u2014' : fmtNum(mi.volatility_20d_pct,2)+'%';
+  grid.innerHTML = [
+    miStatCard('Advance/Decline Ratio', adRatio, `${mi.advancers} advancing vs ${mi.decliners} declining`),
+    miStatCard('Breadth', breadthPct, `${mi.advancers} of ${mi.total} stocks advancing`),
+    miStatCard('Turnover Concentration', conc, 'Share of turnover in top 5 stocks'),
+    miStatCard('Market Trend/Regime', mi.trend_regime, 'Close vs. 20D &amp; 60D averages'),
+    miStatCard('New 52W Highs', fmtInt(mi.new_52w_highs), 'Stocks at/above 52-week high'),
+    miStatCard('New 52W Lows', fmtInt(mi.new_52w_lows), 'Stocks at/below 52-week low'),
+    miStatCard('20D Volatility', vol20, 'Std. dev. of daily NEPSE % change'),
+    miStatCard('Sector Breadth', `${mi.sector_advancers}/${mi.sector_decliners}/${mi.sector_unchanged}`, 'Sectors advancing/declining/unchanged'),
+  ].join('');
+
+  const rows = [
+    ['NEPSE Index', mi.nepse_vs_5d, mi.nepse_vs_20d, mi.nepse_vs_60d],
+    ['Turnover', mi.turnover_vs_5d, mi.turnover_vs_20d, mi.turnover_vs_60d],
+  ];
+  let html = '<table class="avg-table"><thead><tr><th>Metric</th><th>vs 5D Avg</th><th>vs 20D Avg</th><th>vs 60D Avg</th></tr></thead><tbody>';
+  rows.forEach(([label, d5, d20, d60])=>{
+    const cell = d => d ? `<span class="${pctClass(d.vs_avg_pct)}">${fmtPct(d.vs_avg_pct)}</span>` : '<span class="empty-note" style="padding:0;">Not enough history</span>';
+    html += `<tr><td><b>${label}</b></td><td>${cell(d5)}</td><td>${cell(d20)}</td><td>${cell(d60)}</td></tr>`;
+  });
+  html += '</tbody></table>';
+  document.getElementById('miAveragesRoot').innerHTML = html;
+}
+
+/* ---------------- stock ranking ---------------- */
+const FACTOR_LABELS = {
+  momentum:'Momentum', volume_confirmation:'Volume Confirmation', trend:'Trend',
+  vwap_position:'VWAP Position', week52_position:'52-Week Position', liquidity:'Liquidity'
+};
+function scoreColor(score){
+  if(score>=70) return 'var(--green)';
+  if(score>=45) return 'var(--accent-2)';
+  return 'var(--red)';
+}
+function renderStockRanking(){
+  const rows = DATA.stock_ranking || [];
+  const root = document.getElementById('rankingTableRoot');
+  if(!rows.length){ root.innerHTML = '<div class="empty-note">Not enough data to compute Opportunity Scores.</div>'; return; }
+
+  DataTable(root, {
+    pageSize:15, search:true, defaultSortKey:'score', defaultSortDir:-1, scrollY:'520px',
+    columns:[
+      {key:'symbol', label:'Symbol', text:r=>`<b>${escapeHtml(r.symbol)}</b>`, sort:r=>r.symbol},
+      {key:'sector', label:'Sector', text:r=>escapeHtml(r.sector), sort:r=>r.sector},
+      {key:'ltp', label:'LTP', num:true, text:r=>fmtNum(r.ltp), sort:r=>r.ltp},
+      {key:'pct', label:'% Chg.', num:true, text:r=>fmtPct(r.pct), sort:r=>r.pct, cellClass:r=>pctClass(r.pct)},
+      {key:'score', label:'Opportunity Score', num:true, sort:r=>r.score,
+        text:r=>`<span class="score-pill" style="background:${scoreColor(r.score)}22;color:${scoreColor(r.score)};" data-symbol="${escapeHtml(r.symbol)}">${fmtNum(r.score,1)}</span>`},
+      {key:'factor_count', label:'Factors Used', num:true, text:r=>`${r.factor_count}/6`, sort:r=>r.factor_count},
+    ],
+    rows: rows
+  });
+
+  root.querySelectorAll('.score-pill').forEach(pill=>{
+    pill.addEventListener('click', ()=>{
+      const sym = pill.getAttribute('data-symbol');
+      const row = rows.find(r=>r.symbol===sym);
+      if(!row) return;
+      let existing = document.getElementById('factorDetailPanel');
+      if(existing) existing.remove();
+      const panel = document.createElement('div');
+      panel.id = 'factorDetailPanel';
+      panel.className = 'card factor-detail open';
+      panel.style.marginTop = '10px';
+      panel.innerHTML = `<h4 style="margin:0 0 8px;font-size:13px;">${escapeHtml(sym)} &mdash; factor breakdown</h4>` +
+        Object.keys(FACTOR_LABELS).map(k=>{
+          const v = row.factors[k];
+          const pct = v===null ? 0 : v;
+          return `<div class="factor-row"><span>${FACTOR_LABELS[k]}</span><span class="factor-bar-wrap"><span class="factor-bar" style="width:${pct}%;"></span></span><span>${v===null?'\u2014 (insufficient data)':fmtNum(v,1)}</span></div>`;
+        }).join('');
+      root.parentElement.appendChild(panel);
+    });
+  });
+}
+
+/* ---------------- theme ---------------- */
+function initTheme(){
+  const saved = localStorage.getItem('nepse-theme');
+  if(saved) document.documentElement.setAttribute('data-theme', saved);
+  document.getElementById('themeToggle').addEventListener('click', ()=>{
+    const cur = document.documentElement.getAttribute('data-theme')==='dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', cur);
+    localStorage.setItem('nepse-theme', cur);
+    redrawAllCharts();
+  });
+}
+
+/* ---------------- nav / mobile menu / back to top ---------------- */
+function initNav(){
+  const links = document.querySelectorAll('.subnav a');
+  const sections = Array.from(links).map(a=>document.querySelector(a.getAttribute('href'))).filter(Boolean);
+  const observer = new IntersectionObserver((entries)=>{
+    entries.forEach(entry=>{
+      if(entry.isIntersecting){
+        links.forEach(l=>l.classList.remove('active'));
+        const match = document.querySelector(`.subnav a[href="#${entry.target.id}"]`);
+        if(match) match.classList.add('active');
+      }
+    });
+  }, {rootMargin:'-40% 0px -55% 0px'});
+  sections.forEach(s=>observer.observe(s));
+
+  const menuToggle = document.getElementById('menuToggle');
+  const navlinks = document.getElementById('navlinks');
+  menuToggle.addEventListener('click', ()=>navlinks.classList.toggle('open'));
+  navlinks.querySelectorAll('a').forEach(l=>l.addEventListener('click', ()=>navlinks.classList.remove('open')));
+
+  const backBtn = document.getElementById('backToTop');
+  window.addEventListener('scroll', ()=>{ backBtn.style.display = window.scrollY>400 ? 'block' : 'none'; });
+  backBtn.addEventListener('click', ()=>window.scrollTo({top:0, behavior:'smooth'}));
+}
+
+/* ---------------- boot ---------------- */
+function safeCall(fn, label){
+  try { fn(); }
+  catch(e){ console.error(label + ' failed', e); }
+}
+function boot(){
+  safeCall(renderHeader, 'renderHeader');
+  safeCall(renderKPIs, 'renderKPIs');
+  safeCall(renderExec, 'renderExec');
+  safeCall(renderMarketChart, 'renderMarketChart');
+  safeCall(renderMarketIntelligence, 'renderMarketIntelligence');
+  safeCall(renderStockRanking, 'renderStockRanking');
+  safeCall(renderSectorHeatmap, 'renderSectorHeatmap');
+  safeCall(renderSectorFilterBar, 'renderSectorFilterBar');
+  safeCall(renderSectorSections, 'renderSectorSections');
+  safeCall(renderScanner, 'renderScanner');
+  safeCall(renderObservations, 'renderObservations');
+  safeCall(initTheme, 'initTheme');
+  safeCall(initNav, 'initNav');
+}
+document.addEventListener('DOMContentLoaded', boot);
+"""
+
+def generate_html_report():
+    """Build the interactive HTML report from the processed
+    DataFrames above, and write it to OUTPUT_HTML."""
+    payload = build_report_payload()
+    payload_json = json.dumps(payload, allow_nan=False)
+
+    html = HTML_TEMPLATE.replace("__REPORT_DATA_JSON__", payload_json)
+    html = html.replace("__REPORT_JS__", REPORT_JS)
+
+    OUTPUT_HTML.write_text(html, encoding="utf-8")
+
+    if not OUTPUT_HTML.exists():
+        raise RuntimeError(f"HTML generation finished but file was not created: {OUTPUT_HTML}")
+
+    print(f"Created: {OUTPUT_HTML.resolve()}")
+
+
+generate_html_report()
