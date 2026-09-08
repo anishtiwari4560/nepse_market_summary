@@ -1706,7 +1706,7 @@ def build_report_payload():
     return payload
 
 HTML_TEMPLATE = """<!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -2226,7 +2226,7 @@ const THEME_COLORS = {
   light:{bg:'#FFFFFF', grid:'#E2E8F0', text:'#16324F', muted:'#667085', green:'#198754', red:'#C0392B', accent:'#16324F'},
   dark:{bg:'#111A2B', grid:'#22304A', text:'#E7ECF3', muted:'#93A1B8', green:'#3DDC84', red:'#FF6B6B', accent:'#5B9BD5'}
 };
-function currentTheme(){ return document.documentElement.getAttribute('data-theme')||'light'; }
+function currentTheme(){ return document.documentElement.getAttribute('data-theme')||'dark'; }
 const chartRegistry = new Map();
 function safeDraw(id, fn){
   try { fn(); }
@@ -2937,7 +2937,7 @@ function renderStockRanking(){
 /* ---------------- theme ---------------- */
 function initTheme(){
   const saved = localStorage.getItem('nepse-theme');
-  if(saved) document.documentElement.setAttribute('data-theme', saved);
+  document.documentElement.setAttribute('data-theme', saved || 'dark');
   document.getElementById('themeToggle').addEventListener('click', ()=>{
     const cur = document.documentElement.getAttribute('data-theme')==='dark' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', cur);
