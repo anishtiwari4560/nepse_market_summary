@@ -1985,7 +1985,6 @@ footer{padding:26px 0 50px; text-align:center; color:var(--text-faint); font-siz
     <div class="brand">NEPSE MARKET SUMMARY <span>&middot; Daily Intelligence</span></div>
     <div id="navlinks" class="no-print">
       <a href="index.html">Summary</a>
-      <a href="stock.html">Stock</a>
       <a href="broker.html">Broker</a>
     </div>
     <div class="navtools no-print">

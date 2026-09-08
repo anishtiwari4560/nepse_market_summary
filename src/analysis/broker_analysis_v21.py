@@ -2021,7 +2021,6 @@ def build_site_nav_html() -> str:
         <div class="brand">NEPSE Broker Analysis</div>
         <div id="navlinks" class="no-print">
           <a href="index.html">Summary</a>
-          <a href="stock.html">Stock</a>
           <a href="broker.html">Broker</a>
         </div>
         <div class="navtools no-print">
