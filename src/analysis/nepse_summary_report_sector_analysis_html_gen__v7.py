@@ -1667,7 +1667,10 @@ def build_report_payload():
             "prepared_by": "Anish Tiwari",
             "latest_session": latest_date,
             "stock_session": pd.Timestamp(latest_stock_date).strftime("%d %b %Y"),
-            "generated_at": datetime.now().strftime("%d %b %Y, %H:%M"),
+            # datetime.now() is naive server time — on the GitHub Actions runner that's
+            # UTC, not Nepal time — so capture it explicitly in Asia/Kathmandu (NPT,
+            # UTC+5:45) and show it 12-hour with AM/PM.
+            "generated_at": pd.Timestamp.now(tz="Asia/Kathmandu").strftime("%d %b %Y, %I:%M %p") + " NPT",
             "sessions_covered": (
                 f"{nepse['Date'].min():%d %b %Y} - {nepse['Date'].max():%d %b %Y}"
             ),

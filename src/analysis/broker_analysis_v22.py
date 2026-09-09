@@ -2056,7 +2056,7 @@ def build_header_html(latest_date, generated_at) -> str:
         <h1>NEPSE Broker Analysis</h1>
         <div class="header-meta">
           <span><strong>Latest Trading Date:</strong> {esc(pd.Timestamp(latest_date).strftime('%Y-%m-%d'))}</span>
-          <span><strong>Report Generated:</strong> {esc(pd.Timestamp(generated_at).strftime('%Y-%m-%d %H:%M'))}</span>
+          <span><strong>Report Generated:</strong> {esc(pd.Timestamp(generated_at).strftime('%Y-%m-%d %I:%M %p'))} NPT</span>
         </div>
       </div>
       <p class="methodology-note">
@@ -3760,7 +3760,10 @@ def generate_broker_html_report() -> dict:
         broker_activity_score, broker_sector_summary, broker_accumulation_ranking,
     )
 
-    generated_at = pd.Timestamp.now()
+    # pd.Timestamp.now() would be naive server time — on the GitHub Actions runner
+    # that's UTC, not Nepal time, so capture it explicitly in Asia/Kathmandu (NPT,
+    # UTC+5:45) rather than trusting the CI machine's local clock.
+    generated_at = pd.Timestamp.now(tz="Asia/Kathmandu")
 
     html = assemble_html_report(
         latest_date, generated_at, validation_summary,
