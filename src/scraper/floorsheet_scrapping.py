@@ -39,7 +39,7 @@ import pandas as pd
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support.ui import WebDriverWait, Select
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.common.exceptions import (
     TimeoutException,
@@ -69,6 +69,7 @@ URL = "https://www.nepalstock.com/floor-sheet"
 CHECKPOINT_EVERY = 20          # save to disk every N pages
 PAGE_LOAD_TIMEOUT = 30
 MAX_RETRIES_PER_PAGE = 3
+ITEMS_PER_PAGE = "500"          # value attribute of the desired <option> in the page-size dropdown
 
 # ==================================================
 # 2. SETUP CHROME
@@ -359,6 +360,225 @@ def wait_for_stable_table(driver, timeout=PAGE_LOAD_TIMEOUT, settle_time=0.4, re
     return False
 
 
+def _current_row_count(driver):
+    """Row count of the floorsheet tbody right now (0 if not present)."""
+    table = get_floorsheet_table(driver)
+    tbody = table.find("tbody") if table else None
+    return len(tbody.find_all("tr")) if tbody else 0
+
+
+def _click_filter_submit_button(driver):
+    """Some filter panels (business date / symbol / items-per-page, etc.)
+    only actually apply once a 'Search'/'Filter'/'Apply' button next to the
+    fields is clicked — the dropdown's own 'change' event isn't guaranteed
+    to trigger the real data refetch on every such app. Confirmed via
+    devtools: this app's button is `button.box__filter--search` (labeled
+    "Filter") inside `div.box__filter--btns`. That's tried first; a
+    generic Search/Filter/Apply text match is kept as a fallback in case
+    the class ever changes. If neither is found, this is a no-op, so it
+    never breaks a page where the dropdown already applies immediately on
+    change."""
+    try:
+        btn = driver.find_element(By.CSS_SELECTOR, "button.box__filter--search")
+        if btn.is_displayed() and btn.is_enabled():
+            driver.execute_script("arguments[0].click();", btn)
+            return True
+    except Exception:
+        pass
+
+    xpath = (
+        "//div[contains(@class,'box__filter')]"
+        "//button[contains(translate(normalize-space(.),"
+        "'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz'),'search') "
+        "or contains(translate(normalize-space(.),"
+        "'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz'),'filter') "
+        "or contains(translate(normalize-space(.),"
+        "'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz'),'apply')]"
+    )
+    try:
+        for btn in driver.find_elements(By.XPATH, xpath):
+            try:
+                if btn.is_displayed() and btn.is_enabled():
+                    driver.execute_script("arguments[0].click();", btn)
+                    return True
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return False
+
+
+def _locate_items_per_page_dropdown(driver, timeout=PAGE_LOAD_TIMEOUT):
+    """Locate the page-size <select>, trying locators from most to least
+    specific.
+
+    The real markup (confirmed via devtools) is:
+        div.table__perpage > div.box__filter--field > select
+    i.e. the wrapper class has a *double* dash (`box__filter--field`), not
+    the single dash originally assumed — Angular/BEM-style class names are
+    easy to mistype from a quick read, which is exactly what happened here.
+    `div.table__perpage select` is tried first since it's the outermost,
+    least-likely-to-drift container. `div.box__filter--field select` is
+    tried next as the corrected direct-parent match. If both of those ever
+    stop matching (further markup changes), fall back to matching any
+    <select> that actually contains an `option value="500"` — tied to the
+    real content we care about, not a class name.
+    """
+    locators = [
+        (By.CSS_SELECTOR, "div.table__perpage select"),
+        (By.CSS_SELECTOR, "div.box__filter--field select"),
+        (By.XPATH, "//select[option[@value='500']]"),
+        (By.XPATH, "//select[.//option[normalize-space(text())='500']]"),
+    ]
+    per_locator_timeout = max(5, timeout // len(locators))
+    last_exc = None
+    for by, selector in locators:
+        try:
+            return WebDriverWait(driver, per_locator_timeout).until(
+                EC.presence_of_element_located((by, selector))
+            )
+        except TimeoutException as e:
+            last_exc = e
+            continue
+    raise last_exc
+
+
+def set_items_per_page(driver, target_value=ITEMS_PER_PAGE, timeout=PAGE_LOAD_TIMEOUT,
+                        max_retries=MAX_RETRIES_PER_PAGE):
+    """Select `target_value` ("500") in the floorsheet's 'Items Per Page'
+    dropdown, before pagination starts.
+
+    Locator: the dropdown's own class string (`ng-pristine ng-valid
+    ng-touched`) is Angular form-state bookkeeping, not a stable identity —
+    it changes the moment the user (or Selenium) interacts with the
+    control, so matching on it is fragile. `_locate_items_per_page_dropdown`
+    targets the actual wrapper structure instead (`div.table__perpage` /
+    `div.box__filter--field`, confirmed from devtools — note the double
+    dash), with a content-based fallback (`option value="500"`) in case
+    that markup changes again later.
+
+    Reload handling: changing the page size makes Angular refetch and
+    re-render the table asynchronously, but — unlike clicking "Next" — it
+    normally keeps you on page 1, so the first row's transaction number
+    typically stays the same; only the *row count* changes. This waits for
+    the row count to change from its pre-selection value (proving the old
+    render was torn down), then calls the existing wait_for_stable_table()
+    to block until the new, larger table has finished rendering. No new/
+    parallel waiting logic is introduced — wait_for_stable_table is reused
+    as-is.
+
+    Known gap this works around: Select.select_by_value() clicks the
+    target <option>, which normally fires a native 'change' event — but
+    against this app that was observed to leave the <select> showing "500"
+    as selected while the table kept rendering the old default page size
+    even after explicitly dispatching 'change'/'input' events. This filter
+    panel (confirmed via devtools) requires an explicit click on its
+    Filter/Search button (`button.box__filter--search`, inside
+    `div.box__filter--btns`) to actually commit the change — the dropdown
+    alone never triggers the refetch. _click_filter_submit_button() clicks
+    it; it falls back to generic Search/Filter/Apply text matching if that
+    class ever changes, and is a no-op if no button is found at all.
+
+    Verification: success requires BOTH the dropdown's selected value to
+    equal target_value AND the table's actual rendered row count to equal
+    int(target_value) — checking only the dropdown's own DOM state was
+    exactly what produced a false "Items per page set to 500" log while
+    every page kept coming back with the old default row count.
+    """
+    target_count = int(target_value)
+    last_error = None
+
+    # Make sure the table's *initial* default-page-size render has already
+    # finished before touching the dropdown — otherwise the "row count
+    # changed" check below could just be catching the initial load
+    # finishing, not our selection taking effect.
+    wait_for_rows(driver, timeout=timeout)
+    wait_for_stable_table(driver, timeout=timeout)
+
+    for attempt in range(1, max_retries + 1):
+        try:
+            before_count = _current_row_count(driver)
+
+            dropdown_el = _locate_items_per_page_dropdown(driver, timeout=timeout)
+            Select(dropdown_el).select_by_value(target_value)
+
+            # Belt-and-suspenders: force the events Angular's binding needs,
+            # in case the click-based selection alone didn't trigger it.
+            driver.execute_script(
+                "arguments[0].dispatchEvent(new Event('change', {bubbles: true}));"
+                "arguments[0].dispatchEvent(new Event('input', {bubbles: true}));",
+                dropdown_el,
+            )
+
+            # This filter panel requires clicking the Filter/Search button
+            # to actually commit the page-size change (confirmed via
+            # devtools: button.box__filter--search).
+            if _click_filter_submit_button(driver):
+                print("  [info] clicked the Filter/Search button after "
+                      "changing page size")
+
+            # Wait for the old table to actually be torn down before
+            # trusting wait_for_stable_table's row-count polling — otherwise
+            # a table that already happened to look "stable" at the old
+            # page size could be mistaken for the reload having finished.
+            # (Row count, not first-row transaction, is the right signal
+            # here: changing page size normally keeps you on page 1, so the
+            # first transaction usually stays the same — only the count
+            # grows.)
+            try:
+                WebDriverWait(driver, timeout).until(
+                    lambda d: _current_row_count(d) != before_count
+                )
+            except TimeoutException:
+                print(f"  [warn] row count did not change after selecting "
+                      f"{target_value} per page (attempt {attempt}/{max_retries}); "
+                      "checking table stability anyway.")
+
+            if not wait_for_stable_table(driver, timeout=timeout):
+                print(f"  [warn] table did not stabilize after setting items-per-page "
+                      f"(attempt {attempt}/{max_retries})")
+
+            # Re-locate (dropdown may have been re-rendered by Angular) and verify
+            # against BOTH the dropdown state and the actual rendered row count.
+            dropdown_el = _locate_items_per_page_dropdown(driver, timeout=timeout)
+            selected_value = Select(dropdown_el).first_selected_option.get_attribute("value")
+            actual_row_count = _current_row_count(driver)
+
+            if selected_value == target_value and actual_row_count == target_count:
+                print(f"Items per page set to {target_value}")
+                return True
+
+            print(f"  [warn] dropdown shows '{selected_value}' but table has "
+                  f"{actual_row_count} row(s) (expected {target_count}) "
+                  f"(attempt {attempt}/{max_retries})")
+
+        except (TimeoutException, StaleElementReferenceException) as e:
+            last_error = e
+            print(f"  [warn] failed to set items-per-page to {target_value} "
+                  f"(attempt {attempt}/{max_retries}): {e}")
+        except Exception as e:
+            last_error = e
+            print(f"  [warn] unexpected error setting items-per-page to {target_value} "
+                  f"(attempt {attempt}/{max_retries}): {e}")
+
+        time.sleep(1)
+
+    print(f"  [error] could not confirm items-per-page = {target_value} after "
+          f"{max_retries} attempts. Continuing WITHOUT the requested page size — "
+          "pagination will use whatever size the site is currently showing. If the "
+          "floorsheet genuinely has fewer than 500 total rows today, this failure "
+          "is expected and can be ignored.")
+    if last_error:
+        print(f"  [error] last error: {last_error}")
+    dump_debug_artifacts(driver, "items_per_page_failed")
+    return False
+
+
+# Set the page size to 500 BEFORE trade_date is read and BEFORE pagination
+# state (all_pages / page_number) or the main scraping loop starts, so
+# every page scraped below is already using the larger page size.
+set_items_per_page(driver, target_value=ITEMS_PER_PAGE)
+
 trade_date = get_asof_date(driver)
 print(f"Floorsheet 'As of' date detected: {trade_date}")
 
@@ -408,6 +628,12 @@ while True:
         break
 
     print(f"Rows extracted: {len(df_page)}")
+
+    first_txn = df_page["transaction_no"].iloc[0]
+    last_txn = df_page["transaction_no"].iloc[-1]
+    print(f"Page {page_number}: extracted {len(df_page)} rows | "
+          f"first transaction: {first_txn} | last transaction: {last_txn}")
+
     all_pages.append(df_page)
 
     if page_number % CHECKPOINT_EVERY == 0:
@@ -441,11 +667,22 @@ while True:
         print("Could not click Next Page. Stopping.")
         break
 
-    try:
-        wait.until(lambda d: get_first_transaction_no(d) != old_transaction)
-    except TimeoutException:
-        print("Could not detect page change within timeout, giving it extra time...")
-        time.sleep(2)
+    page_changed = False
+    for verify_attempt in range(1, MAX_RETRIES_PER_PAGE + 1):
+        try:
+            wait.until(lambda d: get_first_transaction_no(d) != old_transaction)
+            page_changed = True
+            break
+        except TimeoutException:
+            print(f"  [warn] transaction number unchanged after Next click "
+                  f"(verify attempt {verify_attempt}/{MAX_RETRIES_PER_PAGE}); "
+                  "waiting and re-checking instead of assuming the page loaded.")
+            time.sleep(2)
+
+    if not page_changed:
+        print("  [warn] transaction number never changed after repeated checks; "
+              "falling through to table-stability check rather than treating this "
+              "as a successfully loaded page.")
 
     # The first-row check above only proves navigation *started* — the new
     # page's async row fetch can still be in flight, and reading it too
