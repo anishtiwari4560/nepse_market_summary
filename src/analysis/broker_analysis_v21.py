@@ -104,8 +104,17 @@ def clean_floorsheet(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     clean.loc[clean["sector"].isin(["nan", "None", ""]), "sector"] = "Unknown"
 
     # ---- numeric fields ----------------------------------------------------------
+    # Strip thousands-separator commas (and stray whitespace) before coercion.
+    # Scraped floorsheet quantity values often come through as "1,234"-style
+    # strings; without this, pd.to_numeric(errors="coerce") turns every
+    # comma-containing value to NaN (later filled with 0), silently collapsing
+    # buy_quantity/sell_quantity while rate/amount (if already numeric) are
+    # unaffected.
     for col in NUMERIC_COLS:
-        clean[col] = pd.to_numeric(clean[col], errors="coerce")
+        clean[col] = pd.to_numeric(
+            clean[col].astype(str).str.replace(",", "", regex=False).str.strip(),
+            errors="coerce",
+        )
 
     # ---- safe handling of missing rate/amount ------------------------------------
     # amount missing but rate & quantity known -> recompute amount
@@ -117,6 +126,16 @@ def clean_floorsheet(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     mask_fix_rate = clean["rate"].isna() & clean["amount"].notna() & clean["quantity"].notna() & (clean["quantity"] != 0)
     clean.loc[mask_fix_rate, "rate"] = clean.loc[mask_fix_rate, "amount"] / clean.loc[mask_fix_rate, "quantity"]
     report["rate_recomputed_from_amount_qty"] = int(mask_fix_rate.sum())
+
+    # quantity missing OR zero, but amount & rate known (rate != 0) -> recompute quantity
+    mask_fix_quantity = (
+        (clean["quantity"].isna() | (clean["quantity"] == 0))
+        & clean["amount"].notna()
+        & clean["rate"].notna()
+        & (clean["rate"] != 0)
+    )
+    clean.loc[mask_fix_quantity, "quantity"] = clean.loc[mask_fix_quantity, "amount"] / clean.loc[mask_fix_quantity, "rate"]
+    report["quantity_recomputed_from_amount_rate"] = int(mask_fix_quantity.sum())
 
     # ---- fill remaining missing additive numeric values with 0 --------------------
     # quantity/amount are additive (summed across rows in downstream aggregations),
@@ -134,6 +153,23 @@ def clean_floorsheet(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     # ---- drop the duplicate/legacy "Date" column if present ------------------------
     if "Date" in clean.columns:
         clean = clean.drop(columns=["Date"])
+
+    # ---- de-duplicate on (date, transaction_no) ------------------------------------
+    # transaction_no is only unique *within* a trading day, so the key must include
+    # date as well (a bare transaction_no dedup would wrongly collapse rows from
+    # different days that happen to share a transaction number). When the same
+    # (date, transaction_no) appears more than once — e.g. a scraper re-run that
+    # re-appended pages, or a checkpoint overlap — keep the LAST occurrence and
+    # drop the earlier one(s), since the later row in the file reflects the most
+    # recent scrape of that transaction. Rows with a missing date or transaction_no
+    # are left alone here (they're already caught by the is_valid_row flag below)
+    # so they don't get accidentally collapsed into each other.
+    dedup_key_present = clean["date"].notna() & clean["transaction_no"].notna()
+    dup_mask = clean.loc[dedup_key_present].duplicated(subset=["date", "transaction_no"], keep="last")
+    rows_to_drop = clean.loc[dedup_key_present].index[dup_mask]
+
+    report["duplicate_transactions_removed"] = int(len(rows_to_drop))
+    clean = clean.drop(index=rows_to_drop).reset_index(drop=True)
 
     # ---- critical validation (flag only — no rows are dropped) ----------------------
     before_drop = len(clean)
@@ -164,6 +200,13 @@ clean_floorsheet_full_all_rows, cleaning_report = clean_floorsheet(floorsheet)
 print("Cleaning report:")
 for k, v in cleaning_report.items():
     print(f"  {k}: {v}")
+
+# ---- DIAGNOSTIC: quantity column health (added to trace buy/sell qty mismatch) ------
+print("\n=== QUANTITY DIAGNOSTIC ===")
+print("raw dtype:", floorsheet["quantity"].dtype)
+print("raw sample:", floorsheet["quantity"].head(10).tolist())
+print("quantity_filled_with_zero:", cleaning_report["quantity_filled_with_zero"],
+      "/ input_rows:", cleaning_report["input_rows"])
 
 # Rows that fail critical validation (missing transaction_no/symbol/buyer/seller/date,
 # or non-positive/originally-missing quantity) are RETAINED here. "is_valid_row" is kept
@@ -391,6 +434,25 @@ print(f"Sum of broker sell_value  : {check_sell_total:,.2f}")
 print(f"Market total traded value : {market_total:,.2f}")
 print(f"Buy side matches market ? {np.isclose(check_buy_total, market_total)}")
 print(f"Sell side matches market ? {np.isclose(check_sell_total, market_total)}")
+
+# ---- DIAGNOSTIC: same cross-check for QUANTITY (added to trace buy/sell qty mismatch) --
+check_buy_qty = broker_summary["buy_quantity"].sum()
+check_sell_qty = broker_summary["sell_quantity"].sum()
+market_qty = validation_summary.loc[0, "total_traded_quantity"]
+print("\n=== QUANTITY CROSS-CHECK ===")
+print(f"Sum of broker buy_quantity  : {check_buy_qty:,.0f}")
+print(f"Sum of broker sell_quantity : {check_sell_qty:,.0f}")
+print(f"Market total traded quantity: {market_qty:,.0f}")
+print(f"Buy qty matches market ?  {np.isclose(check_buy_qty, market_qty)}")
+print(f"Sell qty matches market ? {np.isclose(check_sell_qty, market_qty)}")
+
+# one concrete broker spot-check, so you can compare this number against NEPSE directly
+_spot_broker = broker_summary.iloc[0]["broker"]
+_spot_qty = cleaned_latest_floorsheet.loc[
+    cleaned_latest_floorsheet["buyer"] == _spot_broker, "quantity"
+].sum()
+print(f"Spot-check broker {_spot_broker} buy quantity (recomputed): {_spot_qty:,.0f}"
+      f" vs broker_summary value: {broker_summary.loc[broker_summary['broker'] == _spot_broker, 'buy_quantity'].iloc[0]:,.0f}")
 
 
 # ## 10. Summary of Reusable Outputs
@@ -1488,18 +1550,26 @@ def analyze_broker_history(broker_id: int, df: pd.DataFrame = None) -> dict:
 # In[32b]:
 
 def _script_period_top_brokers(period_df: pd.DataFrame, symbol: str, side: str, top_n: int = 5) -> pd.DataFrame:
-    """Top-N broker rows (ranked by value) on one side (buy/sell) for a symbol within a period slice."""
+    """Top-N broker rows (ranked by value) on one side (buy/sell) for a symbol within a period slice.
+
+    Also reports each broker's "% of Total Stock Value" — that broker's value on this side divided
+    by the stock's total traded value for the period (both sides combined), matching the definition
+    used by `compute_stock_broker_side()` for the latest-day scanner view.
+    """
     assert side in ("buy", "sell")
     broker_col = "buyer" if side == "buy" else "seller"
     rows = period_df.loc[period_df["symbol"] == symbol]
     if rows.empty:
-        return pd.DataFrame(columns=["Rank", "Broker", "Quantity", "Value", "Average Rate"])
+        return pd.DataFrame(columns=["Rank", "Broker", "Quantity", "Value", "Average Rate", "% of Total Stock Value"])
+
+    total_value = rows["amount"].sum()
 
     grouped = rows.groupby(broker_col).agg(
         Quantity=("quantity", "sum"),
         Value=("amount", "sum"),
     ).reset_index().rename(columns={broker_col: "Broker"})
     grouped["Average Rate"] = np.where(grouped["Quantity"] > 0, grouped["Value"] / grouped["Quantity"], np.nan)
+    grouped["% of Total Stock Value"] = np.where(total_value > 0, grouped["Value"] / total_value * 100, 0.0)
     grouped = grouped.sort_values("Value", ascending=False).head(top_n).reset_index(drop=True)
     grouped.insert(0, "Rank", range(1, len(grouped) + 1))
     return grouped
@@ -1518,8 +1588,10 @@ def analyze_script_history(symbol: str, df: pd.DataFrame = None) -> dict:
       "by_period"    -> DataFrame, one row per period, with market-wide traded quantity/value,
                         average rate, transaction count, and number of distinct buyer/seller
                         brokers active in the stock during that window
-      "top_buyers"   -> dict {period_label: DataFrame of top 5 buyer brokers by value}
-      "top_sellers"  -> dict {period_label: DataFrame of top 5 seller brokers by value}
+      "top_buyers"   -> dict {period_label: DataFrame of top 5 buyer brokers by value, each with
+                        a "% of Total Stock Value" share of the period's total traded value}
+      "top_sellers"  -> dict {period_label: DataFrame of top 5 seller brokers by value, with the
+                        same "% of Total Stock Value" share}
     """
     if df is None:
         df = clean_floorsheet_full
@@ -2039,7 +2111,7 @@ def build_header_html(latest_date, generated_at) -> str:
         <h1>NEPSE Broker Analysis</h1>
         <div class="header-meta">
           <span><strong>Latest Trading Date:</strong> {esc(pd.Timestamp(latest_date).strftime('%Y-%m-%d'))}</span>
-          <span><strong>Report Generated:</strong> {esc(pd.Timestamp(generated_at).strftime('%Y-%m-%d %H:%M'))}</span>
+          <span><strong>Report Generated:</strong> {esc(pd.Timestamp(generated_at).strftime('%Y-%m-%d %I:%M %p'))} NPT</span>
         </div>
       </div>
       <p class="methodology-note">
@@ -2863,15 +2935,22 @@ REPORT_JS = """
   }
 
   // ---------------------------------------------------------------
-  // Script Broker Scanner
+  // Script Broker Scanner data (window.SCANNER_DATA, latest trading date only) —
+  // merged into the "Script Only" panel of Broker & Script Historical Analysis
+  // below, alongside analyze_script_history(). Its own top-10 buyer/seller broker
+  // tables are dropped here since the historical panel already shows top buyer/
+  // seller brokers (per selected period); only the non-duplicate parts (overview,
+  // broker-vs-stock comparison, dominance, buyer/seller balance) are rendered.
   // ---------------------------------------------------------------
-  var scannerSymbols = Object.keys(window.SCANNER_DATA || {}).sort();
 
-  function renderScanner(symbol) {
+  function renderScriptLatestDay(symbol) {
     var d = window.SCANNER_DATA[symbol];
-    if (!d) return;
+    if (!d) {
+      renderScriptLatestDayEmpty();
+      return;
+    }
     var ov = d.overview;
-    renderMiniKpis("scannerOverview", [
+    renderMiniKpis("historyScriptOverview", [
       ["Sector", esc(ov.sector)],
       ["Total Trading Value", fmtMoney(ov.total_traded_value)],
       ["Total Quantity", fmtInt(ov.total_quantity)],
@@ -2881,25 +2960,13 @@ REPORT_JS = """
       ["Average Traded Rate", fmtMoney(ov.average_traded_rate)],
     ]);
 
-    renderTable("scannerTopBuyers", d.top_buyer_brokers, [
-      ["Rank", "Rank", "int"], ["Broker", "Broker", "broker"],
-      ["Buy Quantity", "Buy Qty", "int"], ["Buy Value", "Buy Value", "money"],
-      ["Average Buy Rate", "Avg Rate", "money"], ["Transactions", "Txns", "int"],
-      ["% of Total Stock Value", "% of Stock Value", "pct"],
-    ]);
-    renderTable("scannerTopSellers", d.top_seller_brokers, [
-      ["Rank", "Rank", "int"], ["Broker", "Broker", "broker"],
-      ["Sell Quantity", "Sell Qty", "int"], ["Sell Value", "Sell Value", "money"],
-      ["Average Sell Rate", "Avg Rate", "money"], ["Transactions", "Txns", "int"],
-      ["% of Total Stock Value", "% of Stock Value", "pct"],
-    ]);
-    renderTable("scannerBrokerVsStock", d.broker_vs_stock, [
+    renderTable("historyScriptBrokerVsStock", d.broker_vs_stock, [
       ["broker", "Broker", "broker"], ["buy_value", "Buy Value", "money"],
       ["sell_value", "Sell Value", "money"], ["net_value", "Net Value", "net"],
       ["broker_buy_share_pct", "Buy Share %", "pct"], ["broker_sell_share_pct", "Sell Share %", "pct"],
       ["broker_market_share_pct", "Market Share %", "pct"],
     ]);
-    renderTable("scannerBalance", d.buyer_seller_balance, [
+    renderTable("historyScriptBalance", d.buyer_seller_balance, [
       ["Broker", "Broker", "broker"], ["Buy Value", "Buy Value", "money"],
       ["Sell Value", "Sell Value", "money"], ["Net Value", "Net Value", "net"],
       ["Buy/Sell Ratio", "Buy/Sell Ratio", "ratio"],
@@ -2907,7 +2974,7 @@ REPORT_JS = """
       ["Classification", "Classification", "text"],
     ]);
 
-    var dom = document.getElementById("scannerDominance");
+    var dom = document.getElementById("historyScriptDominance");
     if (dom) {
       var dm = d.dominance;
       dom.innerHTML =
@@ -2919,52 +2986,14 @@ REPORT_JS = """
     }
   }
 
-  function renderScannerEmpty(query) {
-    var hint = scannerSymbols.length ? (" Try a symbol like " + esc(scannerSymbols[0]) + ".") : "";
-    var msg = '<p class="empty-note">No data found for &ldquo;' + esc(query) + '&rdquo;.' + hint + "</p>";
-    ["scannerOverview", "scannerTopBuyers", "scannerTopSellers", "scannerBrokerVsStock",
-     "scannerBalance"].forEach(function (id) {
+  function renderScriptLatestDayEmpty() {
+    var msg = '<p class="empty-note">No trades recorded for this symbol on the latest trading date.</p>';
+    ["historyScriptOverview", "historyScriptBrokerVsStock", "historyScriptBalance"].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) el.innerHTML = msg;
     });
-    var dom = document.getElementById("scannerDominance");
+    var dom = document.getElementById("historyScriptDominance");
     if (dom) dom.innerHTML = "";
-  }
-
-  function initScanner() {
-    var input = document.getElementById("scannerSelect");
-    if (!input) return;
-    var listEl = document.getElementById("scannerSymbolList");
-    if (listEl) {
-      listEl.innerHTML = scannerSymbols.map(function (s) { return '<option value="' + esc(s) + '"></option>'; }).join("");
-    }
-
-    function resolveSymbol(raw) {
-      var q = (raw || "").trim();
-      if (!q) return null;
-      if (window.SCANNER_DATA[q]) return q;
-      var upper = q.toUpperCase();
-      var match = scannerSymbols.filter(function (s) { return s.toUpperCase() === upper; });
-      return match.length ? match[0] : null;
-    }
-
-    function handleInput() {
-      var symbol = resolveSymbol(input.value);
-      if (symbol) {
-        renderScanner(symbol);
-      } else {
-        renderScannerEmpty(input.value);
-      }
-    }
-
-    input.addEventListener("input", handleInput);
-    input.addEventListener("change", handleInput);
-
-    var defaultSymbol = resolveSymbol(input.value) || scannerSymbols[0];
-    if (defaultSymbol) {
-      input.value = defaultSymbol;
-      renderScanner(defaultSymbol);
-    }
   }
 
   // ---------------------------------------------------------------
@@ -3060,10 +3089,12 @@ REPORT_JS = """
     renderTable("historyScriptTopBuyers", (d.top_buyers || {})[period] || [], [
       ["Rank", "Rank", "int"], ["Broker", "Broker", "broker"],
       ["Quantity", "Quantity", "int"], ["Value", "Value", "money"], ["Average Rate", "Avg Rate", "money"],
+      ["% of Total Stock Value", "% of Stock Value", "pct"],
     ]);
     renderTable("historyScriptTopSellers", (d.top_sellers || {})[period] || [], [
       ["Rank", "Rank", "int"], ["Broker", "Broker", "broker"],
       ["Quantity", "Quantity", "int"], ["Value", "Value", "money"], ["Average Rate", "Avg Rate", "money"],
+      ["% of Total Stock Value", "% of Stock Value", "pct"],
     ]);
   }
 
@@ -3072,6 +3103,7 @@ REPORT_JS = """
     if (!d) return;
     renderScriptHistoryByPeriod(d);
     renderScriptHistoryPeriodTables(d, currentHistoryPeriod);
+    renderScriptLatestDay(symbol);
   }
 
   function resolveHistoryScript(raw) {
@@ -3089,10 +3121,13 @@ REPORT_JS = """
     var example = historyScripts.length ? (" Try " + historyScripts[0] + ".") : "";
     hint.style.display = "";
     hint.textContent = "No script found for \\u201c" + query + "\\u201d." + example;
-    ["historyScriptByPeriod", "historyScriptTopBuyers", "historyScriptTopSellers"].forEach(function (id) {
+    ["historyScriptByPeriod", "historyScriptTopBuyers", "historyScriptTopSellers",
+     "historyScriptOverview", "historyScriptBrokerVsStock", "historyScriptBalance"].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) el.innerHTML = "";
     });
+    var dom = document.getElementById("historyScriptDominance");
+    if (dom) dom.innerHTML = "";
   }
 
   function hideHistoryScriptHint() {
@@ -3486,7 +3521,6 @@ REPORT_JS = """
       });
     }
     initThemeToggle();
-    initScanner();
     initHistory();
     initRowFilters();
     initSearchSuggestions(document);
@@ -3499,41 +3533,18 @@ REPORT_JS = """
 """
 
 
-# ## 5.14 Script Scanner & Historical Analysis — HTML Shells + Sub-navigation
+# ## 5.14 Historical Analysis — HTML Shell + Sub-navigation
+#
+# The standalone "Script Broker Scanner" section (analyze_script(), latest trading
+# date only) has been merged into the "Script Only" tab below rather than kept as
+# its own section. Its top-10 buyer/seller broker tables are dropped here since
+# this panel already shows top buyer/seller brokers per selected period; only the
+# non-duplicate parts — overview KPIs, broker-vs-stock comparison, dominance note,
+# and buyer/seller balance — are carried over, driven by the same symbol input
+# used for the rolling-period history (no separate selector).
 
 
 # In[51]:
-
-def build_scanner_shell_html(default_symbol: str = "Shivm") -> str:
-    return f"""
-    <section id="script-scanner" class="report-section">
-      <h2>Script Broker Scanner</h2>
-      <p class="section-note">Type any stock symbol traded on the latest date to see its broker-level buying and selling activity. Updates instantly, no page reload.</p>
-      <div class="control-row">
-        <label for="scannerSelect">Enter Stock Symbol</label>
-        <input type="text" id="scannerSelect" list="scannerSymbolList" value="{esc(default_symbol)}"
-               placeholder="e.g. {esc(default_symbol)}" autocomplete="off">
-        <datalist id="scannerSymbolList"></datalist>
-      </div>
-      <div id="scannerOverview" class="mini-kpis"></div>
-      <div class="two-col">
-        <div>
-          <h3>Top 10 Buyer Brokers</h3>
-          <div id="scannerTopBuyers" class="activity-scroll-wrap"></div>
-        </div>
-        <div>
-          <h3>Top 10 Seller Brokers</h3>
-          <div id="scannerTopSellers" class="activity-scroll-wrap"></div>
-        </div>
-      </div>
-      <h3>Broker Buy/Sell Comparison &amp; Share of Total Stock Trading</h3>
-      <div id="scannerBrokerVsStock"></div>
-      <p id="scannerDominance" class="section-note"></p>
-      <h3>Buyer/Seller Balance Classification</h3>
-      <div id="scannerBalance"></div>
-    </section>
-    """
-
 
 def build_historical_shell_html() -> str:
     return """
@@ -3582,12 +3593,19 @@ def build_historical_shell_html() -> str:
           <div id="historyTopSold"></div>
         </div>
         <div id="historyScriptPanel" style="display:none;">
+          <div class="subblock-title">Script &mdash; Overview (Latest Trading Date)</div>
+          <div id="historyScriptOverview" class="mini-kpis"></div>
           <div class="subblock-title">Script &mdash; Rolling-Period Activity</div>
           <div id="historyScriptByPeriod"></div>
           <div class="subblock-title">Top Buyer Brokers (selected period)</div>
           <div id="historyScriptTopBuyers"></div>
           <div class="subblock-title">Top Seller Brokers (selected period)</div>
           <div id="historyScriptTopSellers"></div>
+          <div class="subblock-title">Broker Buy/Sell Comparison &amp; Share of Total Stock Trading (Latest Trading Date)</div>
+          <div id="historyScriptBrokerVsStock"></div>
+          <p id="historyScriptDominance" class="section-note"></p>
+          <div class="subblock-title">Buyer/Seller Balance Classification (Latest Trading Date)</div>
+          <div id="historyScriptBalance"></div>
         </div>
         <div id="historyComparePanel" style="display:none;">
           <div class="subblock-title">Broker Activity in Selected Script (selected period)</div>
@@ -3609,7 +3627,6 @@ SUBNAV_LINKS = [
     ("purchase-matrix", "Purchase Matrix"),
     ("selling-matrix", "Selling Matrix"),
     ("historical-analysis", "Historical Analysis"),
-    ("script-scanner", "Script Scanner"),
     ("sector-analysis", "Sector Analysis"),
     ("insights", "Insights"),
     ("methodology", "Methodology"),
@@ -3653,7 +3670,6 @@ def assemble_html_report(latest_date, generated_at, validation_summary: pd.DataF
         top_seller_stock_matrix, broker_stock_sell_detail, top_10_seller_ids_by_net_value
     )
     sector_html = build_sector_section(top_buyer_sector_analysis, top_seller_sector_analysis)
-    scanner_html = build_scanner_shell_html()
     historical_html = build_historical_shell_html()
     insights_html = build_insights_section(insights)
     methodology_html = build_methodology_section()
@@ -3693,7 +3709,6 @@ def assemble_html_report(latest_date, generated_at, validation_summary: pd.DataF
   {purchase_html}
   {selling_html}
   {historical_html}
-  {scanner_html}
   {sector_html}
   {insights_html}
   {methodology_html}
@@ -3743,7 +3758,10 @@ def generate_broker_html_report() -> dict:
         broker_activity_score, broker_sector_summary, broker_accumulation_ranking,
     )
 
-    generated_at = pd.Timestamp.now()
+    # pd.Timestamp.now() would be naive server time — on the GitHub Actions runner
+    # that's UTC, not Nepal time, so capture it explicitly in Asia/Kathmandu (NPT,
+    # UTC+5:45) rather than trusting the CI machine's local clock.
+    generated_at = pd.Timestamp.now(tz="Asia/Kathmandu")
 
     html = assemble_html_report(
         latest_date, generated_at, validation_summary,

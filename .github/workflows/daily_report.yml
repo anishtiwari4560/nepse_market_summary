@@ -193,7 +193,7 @@ jobs:
           python src/analysis/nepse_summary_report_sector_analysis_html_gen__v7.py
 
       # ==========================================
-      # 12.2. RUN SECTOR ANALYSIS REPORT (builds the html)
+      # 12.2. RUN  built broker report  (builds the html)
       # ==========================================
       - name: Run sector analysis report
         run: |
