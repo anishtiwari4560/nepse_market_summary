@@ -126,56 +126,6 @@ jobs:
           PY
 
 
-      # ==========================================
-      # 8. RUN FLOORSHEET SCRAPER
-      # ==========================================
-      - name: Run floorsheet scraper
-        run: |
-
-          echo "=========================================="
-          echo "Running Floorsheet Scraper"
-          echo "=========================================="
-
-          python src/scraper/floorsheet_scrapping.py
-
-
-      # ==========================================
-      # 9. RUN NEPSE SCRAPER
-      # ==========================================
-      - name: Run NEPSE scraper
-        run: |
-
-          echo "=========================================="
-          echo "Running NEPSE Scraper"
-          echo "=========================================="
-
-          python src/scraper/nepse_scrapper.py
-
-
-      # ==========================================
-      # 10. RUN SECTOR SUMMARY SCRAPER
-      # ==========================================
-      - name: Run sector summary scraper
-        run: |
-
-          echo "=========================================="
-          echo "Running Sector Summary Scraper"
-          echo "=========================================="
-
-          python src/scraper/sector_summary_scrapping.py
-
-
-      # ==========================================
-      # 11. RUN STOCK SCRAPER
-      # ==========================================
-      - name: Run stock scraper
-        run: |
-
-          echo "=========================================="
-          echo "Running Stock Scraper"
-          echo "=========================================="
-
-          python src/scraper/Script_scrapping_ml_light.py
 
 
 
