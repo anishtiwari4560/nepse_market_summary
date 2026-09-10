@@ -174,25 +174,91 @@ def extract_current_page(driver, trade_date):
 
     rows = tbody.find_all("tr")
     data = []
+    skipped = 0
 
     for row in rows:
         cells = row.find_all("td")
-        # SN, Contract No, Symbol, Buyer, Seller, Qty, Rate, Amount = 8 cells
-        if len(cells) == 8:
-            symbol = cells[2].get_text(strip=True)
-            data.append({
-                "date": trade_date,
-                "transaction_no": cells[1].get_text(strip=True),
-                "symbol": symbol,
-                "sector": SECTOR_MAPPING.get(symbol, "Unknown"),
-                "buyer": cells[3].get_text(strip=True),
-                "seller": cells[4].get_text(strip=True),
-                "quantity": cells[5].get_text(strip=True),
-                "rate": cells[6].get_text(strip=True),
-                "amount": cells[7].get_text(strip=True),
-            })
+
+        # A single-cell row is a genuine placeholder ("No data available",
+        # a colspan'd loading row, etc.) — not a real record, so it's
+        # dropped silently and doesn't count as a skip.
+        if len(cells) <= 1:
+            continue
+
+        # The real cause of most "vanished" rows isn't a bad record — it's
+        # a decorative extra <td> (an icon/expand column, a spacer column
+        # that's sometimes present and sometimes not) shifting the count
+        # away from 8, which made the old strict `== 8` check drop an
+        # otherwise perfectly good row. If there are extra cells, drop any
+        # that are empty/icon-only (no visible text) and re-check — this
+        # recovers rows that would previously have been discarded.
+        if len(cells) != 8:
+            non_empty_cells = [c for c in cells if c.get_text(strip=True)]
+            if len(non_empty_cells) == 8:
+                cells = non_empty_cells
+
+        if len(cells) != 8:
+            # Still doesn't line up — can't safely map columns, so this
+            # one really is unparseable. Log the raw text so it's visible
+            # *why*, instead of just a silent count.
+            skipped += 1
+            raw = " | ".join(c.get_text(strip=True) for c in cells)
+            print(f"  [warn] skipped row with {len(cells)} cell(s), expected 8: [{raw}]")
+            continue
+
+        symbol = cells[2].get_text(strip=True)
+        txn_no = cells[1].get_text(strip=True)
+        buyer = cells[3].get_text(strip=True)
+        seller = cells[4].get_text(strip=True)
+        quantity = clean_number_text(cells[5].get_text(strip=True))
+        rate = clean_number_text(cells[6].get_text(strip=True))
+        amount = clean_number_text(cells[7].get_text(strip=True))
+
+        # Flag anything that still won't convert to a number so it shows
+        # up in the console immediately, tied to its transaction number,
+        # instead of quietly turning into NaN two steps later during the
+        # final pd.to_numeric() pass.
+        for field_name, value in (("quantity", quantity), ("rate", rate), ("amount", amount)):
+            if value == "" or not _is_parseable_number(value):
+                print(f"  [warn] txn {txn_no}: {field_name} value '{value}' did not parse as a number")
+
+        data.append({
+            "date": trade_date,
+            "transaction_no": txn_no,
+            "symbol": symbol,
+            "sector": SECTOR_MAPPING.get(symbol, "Unknown"),
+            "buyer": buyer,
+            "seller": seller,
+            "quantity": quantity,
+            "rate": rate,
+            "amount": amount,
+        })
+
+    if skipped:
+        print(f"  [warn] skipped {skipped} row(s) with unexpected cell count on this page")
 
     return pd.DataFrame(data)
+
+
+def clean_number_text(text):
+    """Normalize a numeric cell's raw text so pd.to_numeric parses it
+    correctly. NEPSE renders quantity/rate/amount with thousands
+    separators (e.g. "1,234.50") and sometimes non-breaking-space padding.
+    The original code only stripped commas from the `amount` column, so
+    any quantity or rate over 999 (extremely common) silently became NaN
+    — i.e. "empty" — during the later numeric conversion, which is the
+    main thing that was throwing off downstream calculations."""
+    if text is None:
+        return ""
+    return text.replace("\xa0", " ").strip().replace(",", "")
+
+
+def _is_parseable_number(text):
+    try:
+        float(text)
+        return True
+    except (TypeError, ValueError):
+        return False
 
 
 def get_first_transaction_no(driver):
@@ -264,6 +330,35 @@ def wait_for_rows(driver, timeout=PAGE_LOAD_TIMEOUT):
     return WebDriverWait(driver, timeout).until(_has_rows)
 
 
+def wait_for_stable_table(driver, timeout=PAGE_LOAD_TIMEOUT, settle_time=0.4, required_stable_checks=2):
+    """Block until the row count of the floorsheet tbody stops changing.
+
+    `wait_for_rows` only proves rows exist — it doesn't prove the async
+    render is *done*. On a slow connection (common for CI runners hitting
+    this site) a page can transiently show a partial row set (e.g. 8 of
+    ~50 rows) that satisfies "at least one row" but is not the final page,
+    which is the main source of silently missed rows. This polls the row
+    count and only returns once it has held steady for a few checks in a
+    row, or returns False if it never stabilizes within `timeout`.
+    """
+    end_time = time.time() + timeout
+    last_count = -1
+    stable_checks = 0
+    while time.time() < end_time:
+        table = get_floorsheet_table(driver)
+        tbody = table.find("tbody") if table else None
+        count = len(tbody.find_all("tr")) if tbody else 0
+        if count > 0 and count == last_count:
+            stable_checks += 1
+            if stable_checks >= required_stable_checks:
+                return True
+        else:
+            stable_checks = 0
+        last_count = count
+        time.sleep(settle_time)
+    return False
+
+
 trade_date = get_asof_date(driver)
 print(f"Floorsheet 'As of' date detected: {trade_date}")
 
@@ -276,6 +371,8 @@ while True:
     if page_number == 1:
         try:
             wait_for_rows(driver, timeout=PAGE_LOAD_TIMEOUT)
+            if not wait_for_stable_table(driver, timeout=PAGE_LOAD_TIMEOUT):
+                print("  [warn] page 1 row count never stabilized before timeout; extracting anyway.")
         except TimeoutException:
             print("  No rows appeared after initial load — reloading once and giving it extra time.")
             dump_debug_artifacts(driver, "page1_before_reload")
@@ -283,6 +380,7 @@ while True:
             wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "table.table")))
             try:
                 wait_for_rows(driver, timeout=PAGE_LOAD_TIMEOUT)
+                wait_for_stable_table(driver, timeout=PAGE_LOAD_TIMEOUT)
             except TimeoutException:
                 print("  Still no rows after reload.")
                 dump_debug_artifacts(driver, "page1_after_reload")
@@ -291,13 +389,21 @@ while True:
     for attempt in range(1, MAX_RETRIES_PER_PAGE + 1):
         try:
             df_page = extract_current_page(driver, trade_date)
-            break
+            if df_page is not None and not df_page.empty:
+                break
+            # Table looked empty — this can be a genuine last page, but it
+            # can equally be a page caught mid-render (tbody momentarily
+            # cleared while the async call for this page is still in
+            # flight). Give it another chance to settle before trusting it.
+            print(f"  Page looked empty on attempt {attempt}/{MAX_RETRIES_PER_PAGE}, "
+                  "re-checking after letting the table settle...")
+            wait_for_stable_table(driver, timeout=PAGE_LOAD_TIMEOUT)
         except StaleElementReferenceException:
             print(f"  Stale element, retry {attempt}/{MAX_RETRIES_PER_PAGE}")
             time.sleep(1)
 
     if df_page is None or df_page.empty:
-        print("No data found on current page. Stopping.")
+        print("No data found on current page after retries. Stopping.")
         dump_debug_artifacts(driver, f"page{page_number}_empty")
         break
 
@@ -341,6 +447,13 @@ while True:
         print("Could not detect page change within timeout, giving it extra time...")
         time.sleep(2)
 
+    # The first-row check above only proves navigation *started* — the new
+    # page's async row fetch can still be in flight, and reading it too
+    # early is exactly how partial pages slip through. Wait for the row
+    # count to hold steady before the loop extracts it.
+    if not wait_for_stable_table(driver, timeout=PAGE_LOAD_TIMEOUT):
+        print("  [warn] row count never stabilized after page change; extracting anyway.")
+
     page_number += 1
 
 
@@ -361,12 +474,24 @@ else:
     df = pd.DataFrame()
 
 if not df.empty:
-    df["quantity"] = pd.to_numeric(df["quantity"], errors="coerce")
-    df["rate"] = pd.to_numeric(df["rate"], errors="coerce")
-    df["amount"] = pd.to_numeric(
-        df["amount"].astype(str).str.replace(",", "", regex=False),
-        errors="coerce",
-    )
+    # .astype(str) + comma-strip is applied to all three numeric columns
+    # (not just amount, as before) since quantity and rate are just as
+    # likely to carry thousands separators or stray non-breaking spaces
+    # left over from rows pulled in from the historic CSV.
+    for col in ("quantity", "rate", "amount"):
+        df[col] = pd.to_numeric(
+            df[col].astype(str).str.replace(",", "", regex=False).str.strip(),
+            errors="coerce",
+        )
+
+    # Anything that still didn't convert is now a real NaN in the output —
+    # surface exactly which rows, so it's obvious in the run log rather
+    # than silently skewing sums/averages downstream.
+    bad_rows = df[df[["quantity", "rate", "amount"]].isna().any(axis=1)]
+    if not bad_rows.empty:
+        print(f"\n[warn] {len(bad_rows)} row(s) have a non-numeric quantity/rate/amount after parsing:")
+        print(bad_rows[["date", "transaction_no", "symbol", "quantity", "rate", "amount"]].to_string(index=False))
+
     df = df.drop_duplicates(subset=["date", "transaction_no"]).reset_index(drop=True)
 
     # Make sure the target directory exists (first run on a fresh CI runner)
