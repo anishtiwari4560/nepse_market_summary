@@ -99,6 +99,21 @@ def clean_floorsheet(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     clean["seller"] = pd.to_numeric(clean["seller"], errors="coerce")
     clean["transaction_no"] = pd.to_numeric(clean["transaction_no"], errors="coerce")
 
+    # transaction_no/buyer/seller must end up as whole numbers to fit in the
+    # nullable Int64 dtype used below. pd.to_numeric only guarantees float64,
+    # not integer-valued float64 -- a scraper artifact like "12345.5" (or a
+    # float-precision glitch) will still pass through here as a non-NaN,
+    # non-whole float. astype("Int64") later does a *safe* cast and raises
+    # TypeError on those, crashing the whole run. Coerce any non-whole value
+    # to NaN now (before critical validation) so such rows are flagged
+    # invalid via is_valid_row instead of blowing up the pipeline.
+    for _id_col in ("transaction_no", "buyer", "seller"):
+        _is_whole = clean[_id_col].isna() | (clean[_id_col] % 1 == 0)
+        _n_bad = int((~_is_whole).sum())
+        if _n_bad:
+            report[f"{_id_col}_non_integer_coerced_to_na"] = _n_bad
+            clean.loc[~_is_whole, _id_col] = pd.NA
+
     # ---- sector (kept as-is from the source CSV) --------------------------------
     clean["sector"] = clean["sector"].astype(str).str.strip()
     clean.loc[clean["sector"].isin(["nan", "None", ""]), "sector"] = "Unknown"
@@ -116,18 +131,27 @@ def clean_floorsheet(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
             errors="coerce",
         )
 
-    # ---- safe handling of missing rate/amount ------------------------------------
+    # =================================================================================
+    # PHASE 1 — rows missing EXACTLY ONE of quantity/rate (or missing amount)
+    # =================================================================================
+    # These are self-contained arithmetic facts about their own row -- no lookup
+    # at other rows is needed, so they run FIRST. This matters for PHASE 2 below:
+    # once a row that was "rate missing, quantity known" gets its rate filled in
+    # right here, it becomes a valid same-symbol NEIGHBOR that PHASE 2 can average
+    # against. Without this ordering, two adjacent partially-missing rows would
+    # leave each other unresolved even though both are individually solvable.
+
     # amount missing but rate & quantity known -> recompute amount
     mask_fix_amount = clean["amount"].isna() & clean["rate"].notna() & clean["quantity"].notna()
     clean.loc[mask_fix_amount, "amount"] = clean.loc[mask_fix_amount, "rate"] * clean.loc[mask_fix_amount, "quantity"]
     report["amount_recomputed_from_rate_qty"] = int(mask_fix_amount.sum())
 
-    # rate missing but amount & quantity known (quantity != 0) -> recompute rate
+    # RATE missing, quantity known (amount & quantity != 0 known) -> recompute rate
     mask_fix_rate = clean["rate"].isna() & clean["amount"].notna() & clean["quantity"].notna() & (clean["quantity"] != 0)
     clean.loc[mask_fix_rate, "rate"] = clean.loc[mask_fix_rate, "amount"] / clean.loc[mask_fix_rate, "quantity"]
     report["rate_recomputed_from_amount_qty"] = int(mask_fix_rate.sum())
 
-    # quantity missing OR zero, but amount & rate known (rate != 0) -> recompute quantity
+    # QUANTITY missing (or zero), rate known (amount & rate != 0 known) -> recompute quantity
     mask_fix_quantity = (
         (clean["quantity"].isna() | (clean["quantity"] == 0))
         & clean["amount"].notna()
@@ -136,6 +160,69 @@ def clean_floorsheet(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     )
     clean.loc[mask_fix_quantity, "quantity"] = clean.loc[mask_fix_quantity, "amount"] / clean.loc[mask_fix_quantity, "rate"]
     report["quantity_recomputed_from_amount_rate"] = int(mask_fix_quantity.sum())
+
+    # =================================================================================
+    # PHASE 2 — rows missing BOTH quantity and rate
+    # =================================================================================
+    # Anything still missing both fields at this point couldn't be solved directly
+    # by PHASE 1 (neither quantity nor rate was known to begin with). Resolve these
+    # using only same-symbol neighboring trades -- never another symbol's rate, and
+    # never an invented one. This mask is evaluated fresh here (after PHASE 1 has
+    # already run mask_fix_amount/_rate/_quantity above), so it reflects the
+    # now-more-complete "rate" column rather than the raw, pre-recompute one.
+    both_missing_mask = clean["quantity"].isna() & clean["rate"].isna()
+    report["both_qty_and_rate_missing"] = int(both_missing_mask.sum())
+
+    if both_missing_mask.any():
+        # Sort so "previous"/"next" trade means something (chronological, within
+        # the same symbol). "date" hasn't been parsed to datetime yet (that
+        # happens further below), so build a throwaway datetime key just for
+        # ordering -- the real "date" column is left untouched here and is
+        # still coerced properly later.
+        _sort_key = pd.to_datetime(clean["date"], errors="coerce")
+        clean = (
+            clean.assign(_sort_key=_sort_key)
+            .sort_values(["symbol", "_sort_key", "transaction_no"], kind="stable")
+            .drop(columns="_sort_key")
+        )
+
+        # groupby("symbol") guarantees ffill/bfill never cross symbol boundaries --
+        # NRN only ever sees NRN rates, NABIL only ever sees NABIL rates, etc.
+        # prev_rate = last known valid rate at/before this row, within the symbol.
+        # next_rate = next known valid rate at/after this row, within the symbol.
+        # Because the single-field recomputes above already ran, a neighbor that
+        # was merely "rate missing, quantity known" is now a valid rate here too --
+        # not just neighbors that were valid straight from the source data.
+        prev_rate = clean.groupby("symbol")["rate"].ffill()
+        next_rate = clean.groupby("symbol")["rate"].bfill()
+
+        # Average the two. mean(..., skipna=False) means: if EITHER side is
+        # missing (e.g. the gap sits at the very start/end of a symbol's trades,
+        # so there's no valid same-symbol neighbor on one side), the result is
+        # NaN -- i.e. left unresolved rather than invented from a partial average
+        # or borrowed from another symbol, per the "handle gracefully" requirement.
+        filled_rate = pd.concat([prev_rate, next_rate], axis=1).mean(axis=1, skipna=False)
+
+        clean.loc[both_missing_mask, "rate"] = filled_rate.loc[both_missing_mask]
+        report["rate_filled_via_same_symbol_prev_next_avg"] = int(
+            both_missing_mask.sum() - clean.loc[both_missing_mask, "rate"].isna().sum()
+        )
+
+        # Now that rate has been filled (where a same-symbol prev AND next value
+        # both existed), use it with the existing amount to back out quantity for
+        # these same rows. Rows whose rate is still unresolved (or amount is also
+        # missing, or the resolved rate is 0) are left for the zero-fill step below
+        # -- this must NOT touch quantity/rate on any row outside both_missing_mask.
+        qty_resolvable = (
+            both_missing_mask
+            & clean["rate"].notna()
+            & (clean["rate"] != 0)
+            & clean["amount"].notna()
+        )
+        clean.loc[qty_resolvable, "quantity"] = (
+            clean.loc[qty_resolvable, "amount"] / clean.loc[qty_resolvable, "rate"]
+        )
+        report["quantity_filled_from_amount_over_new_rate"] = int(qty_resolvable.sum())
 
     # ---- fill remaining missing additive numeric values with 0 --------------------
     # quantity/amount are additive (summed across rows in downstream aggregations),
@@ -188,6 +275,7 @@ def clean_floorsheet(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     # ---- dtype cleanup ---------------------------------------------------------------
     # Nullable Int64 (capital I) instead of int64: plain int64 cannot hold NaN, and
     # since invalid rows are no longer dropped, transaction_no/buyer/seller can be NaN.
+    # (Non-whole floats were already coerced to NaN above, so this cast is now safe.)
     clean["transaction_no"] = clean["transaction_no"].astype("Int64")
     clean["buyer"] = clean["buyer"].astype("Int64")
     clean["seller"] = clean["seller"].astype("Int64")
