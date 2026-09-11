@@ -6,13 +6,6 @@ on:
   # ==========================================
   workflow_dispatch:
 
-  # ==========================================
-  # AUTOMATIC TRIGGER
-  # Monday–Friday at 5:55 PM Nepal Time
-  # 5:55 PM NPT = 12:10 PM UTC  (NPT is UTC+5:45)
-  # ==========================================
-  schedule:
-    - cron: "30 03 * * 1-5"
 
 
 jobs:
