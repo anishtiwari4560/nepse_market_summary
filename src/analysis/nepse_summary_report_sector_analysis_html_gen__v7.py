@@ -1713,7 +1713,25 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>NEPSE Market Summary</title>
+<title>NEPSE Market Summary Today | Nepal Stock Exchange Live Report</title>
+<meta name="description" content="Daily NEPSE market summary with sector analysis, top gainers and losers, NEPSE index performance, technical indicators, and stock opportunity scores for the Nepal Stock Exchange.">
+<meta name="keywords" content="NEPSE, Nepal Stock Exchange, NEPSE index today, NEPSE market summary, Nepal share market, NEPSE sector analysis, NEPSE gainers losers, NEPSE floorsheet, share price Nepal, NEPSE live report, sharesansar, NEPSE today price">
+<meta name="robots" content="index, follow">
+<meta name="author" content="NEPSE Market Report">
+<meta property="og:type" content="website">
+<meta property="og:title" content="NEPSE Market Summary Today | Nepal Stock Exchange Live Report">
+<meta property="og:description" content="Daily NEPSE market summary with sector analysis, top gainers and losers, NEPSE index performance, and technical indicators for the Nepal Stock Exchange.">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="NEPSE Market Summary Today | Nepal Stock Exchange Live Report">
+<meta name="twitter:description" content="Daily NEPSE market summary with sector analysis, top gainers and losers, and technical indicators for the Nepal Stock Exchange.">
+<!-- Google tag (gtag.js) -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-DGF6FTHJL6"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+  gtag('config', 'G-DGF6FTHJL6');
+</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/plotly.js/2.29.1/plotly.min.js"></script>
 <style>
 :root{
@@ -2317,7 +2335,7 @@ function drawLineChart(divId, dates, values, pct, opts){
 
 /* ---------------- header / meta ---------------- */
 function renderHeader(){
-  document.title = 'NEPSE Market Summary - ' + DATA.meta.report_date;
+  document.title = 'NEPSE Market Summary Today - ' + DATA.meta.report_date + ' | Nepal Stock Exchange Report';
   document.getElementById('hdrSubtitle').textContent = DATA.meta.report_date_long;
   document.getElementById('hdrDate').textContent = DATA.meta.report_date;
   document.getElementById('hdrPrep').textContent = DATA.meta.prepared_by;
