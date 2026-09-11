@@ -17,6 +17,12 @@ jobs:
     # ==========================================
     permissions:
       contents: write
+      pages: write
+      id-token: write
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
 
     steps:
 
@@ -243,7 +249,23 @@ jobs:
 
 
       # ==========================================
-      # 15. PIPELINE COMPLETED
+      # 15. DEPLOY TO GITHUB PAGES
+      # ==========================================
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload website
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./reports/show
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+
+      # ==========================================
+      # 16. PIPELINE COMPLETED
       # ==========================================
       - name: Scraping completed
         run: |
