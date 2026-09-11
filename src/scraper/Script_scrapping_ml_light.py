@@ -1,385 +1,216 @@
-# # Stock Data Scraper## Lightweight version: scrape → clean → add sector → save daily CSV → update historical CSV → upload to Snowflake.
-
-# ============================================================
-# 1. IMPORT REQUIRED LIBRARIES
-# ============================================================
-
-import os
 import sys
-import re
-from datetime import date
+import time
 from pathlib import Path
 
 import pandas as pd
-import requests
-from bs4 import BeautifulSoup
-from dotenv import load_dotenv
-import snowflake.connector
-from snowflake.connector.pandas_tools import write_pandas
+from selenium import webdriver
+from selenium.webdriver.chrome.options import Options
+from selenium.webdriver.common.by import By
+from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.common.exceptions import TimeoutException
 
-URL = "https://www.sharesansar.com/today-share-price"
-TODAY = date.today()
+URL = "https://www.nepalstock.com/today-price"
+PAGE_LOAD_TIMEOUT = 30
+DOWNLOAD_TIMEOUT = 30
+DOWNLOAD_POLL_INTERVAL = 0.5
 
-# ============================================================
-# 2. FIND PROJECT ROOT AND LOAD .ENV
-# ============================================================
-# We search upward until we find the project root containing .env.
-# The .env file stores Snowflake credentials securely.
+DOWNLOAD_DIR = Path(__file__).resolve().parent / "_today_price_downloads"
+DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
-PROJECT_ROOT = Path.cwd()
-
-while (
-    PROJECT_ROOT != PROJECT_ROOT.parent
-    and not (
-        (PROJECT_ROOT / ".env").exists()
-        or (PROJECT_ROOT / "data").exists()
-    )
-):
-    PROJECT_ROOT = PROJECT_ROOT.parent
-
-# .env is optional because Snowflake is an optional step.
-env_file = PROJECT_ROOT / ".env"
-
-if env_file.exists():
-    load_dotenv(env_file)
-    print(f"Project root: {PROJECT_ROOT}")
-    print(f".env loaded: {env_file}")
-else:
-    print(f"Project root: {PROJECT_ROOT}")
-    print(".env not found - Snowflake upload will be skipped if credentials are unavailable.")
-
-# Scrape table
-response = requests.get(
-    URL,
-    headers={"User-Agent": "Mozilla/5.0"},
-    timeout=30
+chrome_options = Options()
+chrome_options.add_argument("--headless=new")
+chrome_options.add_argument("--disable-gpu")
+chrome_options.add_argument("--no-sandbox")
+chrome_options.add_argument("--disable-dev-shm-usage")
+chrome_options.add_argument("--window-size=1920,1080")
+chrome_options.add_argument(
+    "--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/151.0.0.0 Safari/537.36"
 )
-response.raise_for_status()
+chrome_options.add_argument("--disable-blink-features=AutomationControlled")
+chrome_options.add_experimental_option("excludeSwitches", ["enable-automation"])
+chrome_options.add_experimental_option("useAutomationExtension", False)
+chrome_options.add_experimental_option(
+    "prefs",
+    {
+        "download.default_directory": str(DOWNLOAD_DIR),
+        "download.prompt_for_download": False,
+        "download.directory_upgrade": True,
+        "safebrowsing.enabled": True,
+    },
+)
 
-soup = BeautifulSoup(response.text, "html.parser")
-table = soup.find("table", id="headFixed")
+driver = webdriver.Chrome(options=chrome_options)
+driver.execute_cdp_cmd(
+    "Page.addScriptToEvaluateOnNewDocument",
+    {"source": "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"},
+)
+driver.execute_cdp_cmd(
+    "Page.setDownloadBehavior",
+    {"behavior": "allow", "downloadPath": str(DOWNLOAD_DIR)},
+)
 
-if table is None:
-    raise ValueError("Stock price table not found.")
+wait = WebDriverWait(driver, PAGE_LOAD_TIMEOUT)
 
-headers = [th.get_text(" ", strip=True) for th in table.find_all("th")]
-rows = []
 
-for tr in table.select("tbody tr"):
-    values = [td.get_text(" ", strip=True) for td in tr.find_all("td")]
-    if len(values) == len(headers):
-        rows.append(values)
+def find_download_button(driver):
+    try:
+        return driver.find_element(By.CSS_SELECTOR, "a[title='Download as CSV']")
+    except Exception:
+        try:
+            return driver.find_element(By.CSS_SELECTOR, "a.table__file")
+        except Exception:
+            return None
 
-if not rows:
-    raise ValueError("No stock data found.")
 
-df = pd.DataFrame(rows, columns=headers)
+def wait_for_download(download_dir, timeout=DOWNLOAD_TIMEOUT, poll=DOWNLOAD_POLL_INTERVAL):
+    deadline = time.time() + timeout
+    last_size = {}
+    while time.time() < deadline:
+        in_progress = list(download_dir.glob("*.crdownload"))
+        csv_files = list(download_dir.glob("*.csv"))
+        if csv_files and not in_progress:
+            candidate = max(csv_files, key=lambda p: p.stat().st_mtime)
+            size = candidate.stat().st_size
+            if last_size.get(candidate) == size and size > 0:
+                return candidate
+            last_size[candidate] = size
+        time.sleep(poll)
+    return None
 
-# Market date
-# The page shows this as: <div id="todaysshareprice_data"> ... <h5>As
-# of : <span class="text-org">2026-09-03</span></h5> ... </div>
-# (not inside a <p> as previously assumed), so scope the lookup to
-# that container/tag rather than "p span.text-org".
-market_date_el = soup.select_one("#todaysshareprice_data h5 span.text-org")
-if market_date_el is None:
-    # Fallback in case the wrapping id/tag changes on the site.
-    market_date_el = soup.select_one("h5 span.text-org") or soup.select_one("span.text-org")
 
-market_date_text = market_date_el.get_text(" ", strip=True) if market_date_el else None
+driver.get(URL)
 
-# Try to parse the scraped date so we can actually use it (filenames,
-# historical de-dup, Snowflake DATE column) instead of just today's
-# system date -- important when the script runs after the market's
-# last published session (weekends/holidays/late runs).
-MARKET_DATE = TODAY
-if market_date_text:
-    parsed_market_date = pd.to_datetime(market_date_text, errors="coerce")
-    if pd.notna(parsed_market_date):
-        MARKET_DATE = parsed_market_date.date()
-        print(f"Market date (scraped): {MARKET_DATE}")
-    else:
-        print(
-            f"Could not parse scraped market date '{market_date_text}', "
-            f"falling back to today's date: {TODAY}"
-        )
-else:
-    print(f"Market date not found on page, falling back to today's date: {TODAY}")
+try:
+    wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, ".table-responsive")))
+except TimeoutException:
+    driver.quit()
+    raise
 
-df["Market Date"] = market_date_text if market_date_text else str(MARKET_DATE)
+download_button = find_download_button(driver)
+if download_button is None:
+    driver.quit()
+    raise SystemExit("Could not find the 'Download as CSV' button.")
 
-# Clean column names
-df.columns = df.columns.str.strip().str.replace(r"\s+", " ", regex=True)
+for stale in list(DOWNLOAD_DIR.glob("*.csv")) + list(DOWNLOAD_DIR.glob("*.crdownload")):
+    stale.unlink()
 
-# Clean numeric fields
-numeric_columns = [
-    "S.No", "Conf.", "Open", "High", "Low", "Close", "LTP",
-    "Close - LTP", "Close - LTP %", "VWAP", "Vol", "Prev. Close",
-    "Turnover", "Trans.", "Diff", "Range", "Diff %", "Range %",
-    "VWAP %", "120 Days", "180 Days", "52 Weeks High", "52 Weeks Low"
+driver.execute_script("arguments[0].click();", download_button)
+
+downloaded_file = wait_for_download(DOWNLOAD_DIR)
+driver.quit()
+
+if downloaded_file is None:
+    raise SystemExit("Download did not complete within the timeout.")
+
+# --- Load into DataFrame and calculate pct change ---
+# NEPSE's export sometimes has a trailing footer/disclaimer row with an
+# extra field, which breaks pandas' parser. Filter out rows whose field
+# count doesn't match the header, using the csv module so quoted commas
+# (e.g. "1,234.56") aren't mistaken for delimiters.
+import csv
+from io import StringIO
+
+with open(downloaded_file, encoding="utf-8-sig", newline="") as f:
+    rows = list(csv.reader(f))
+
+header = rows[0]
+clean_rows = [header] + [r for r in rows[1:] if len(r) == len(header)]
+skipped = len(rows) - 1 - (len(clean_rows) - 1)
+if skipped:
+    print(f"  [warn] Skipped {skipped} malformed line(s) in the downloaded CSV.")
+
+buf = StringIO()
+csv.writer(buf).writerows(clean_rows)
+buf.seek(0)
+df = pd.read_csv(buf)
+
+# ==================================================
+# Map scraped columns -> historic CSV schema
+# ==================================================
+NUM_COLS = [
+    "Open Price", "High Price", "Low Price", "Close Price",
+    "Total Traded Quantity", "Total Traded Value", "Previous Day Close Price",
+    "Fifty Two Week High", "Fifty Two Week Low", "Last Updated Price",
+    "Total Trades", "Average Traded Price", "Market Capitalization",
 ]
+for col in NUM_COLS:
+    df[col] = pd.to_numeric(
+        df[col].astype(str).str.replace(",", "", regex=False).str.strip(),
+        errors="coerce",
+    )
 
-for col in numeric_columns:
-    if col in df.columns:
-        df[col] = pd.to_numeric(
-            df[col].astype(str).str.replace(",", "", regex=False),
-            errors="coerce"
-        )
+close = df["Close Price"]
+prev_close = df["Previous Day Close Price"]
+ltp = df["Last Updated Price"]
+high = df["High Price"]
+low = df["Low Price"]
+vwap = df["Average Traded Price"]
 
-from IPython.display import display
-print(f"Scraped {len(df)} stocks.")
-display(df.head())
+market_date = pd.to_datetime(df["Business Date"]).dt.strftime("%Y-%m-%d")
 
-# ============================================================
-# 7. LOAD SECTOR MAPPING
-# ============================================================
-# Sector lists are kept in a separate file so new sectors/scripts
-# can be added without modifying this scraper.
+sys.path.append(str(Path(__file__).resolve().parent))
 try:
     from sector_mapping import SECTOR_MAPPING
-except ImportError as e:
-    print(f"Sector mapping file could not be loaded: {e}")
-    print("Continuing without sector mapping...")
-    SECTOR_MAPPING = {}
+    sector = df["Symbol"].map(SECTOR_MAPPING)
+except ImportError:
+    print("  [warn] sector_mapping.py not found next to this script — sector left blank.")
+    sector = pd.Series([None] * len(df))
 
-df["sector"] = df["Symbol"].map(SECTOR_MAPPING).fillna("Unknown")
+out = pd.DataFrame({
+    "S.No": df["Id"],
+    "Symbol": df["Symbol"],
+    "Conf.": pd.NA,
+    "Open": df["Open Price"],
+    "High": high,
+    "Low": low,
+    "Close": close,
+    "LTP": ltp,
+    "Close - LTP": (close - ltp).round(2),
+    "Close - LTP %": (((close - ltp) / ltp) * 100).round(2),
+    "VWAP": vwap,
+    "Vol": df["Total Traded Quantity"],
+    "Prev. Close": prev_close,
+    "Turnover": df["Total Traded Value"],
+    "Trans.": df["Total Trades"],
+    "Diff": (close - prev_close).round(2),
+    "Range": (high - low).round(2),
+    "Diff %": (((close - prev_close) / prev_close) * 100).round(2),
+    "Range %": (((high - low) / low) * 100).round(2),
+    "VWAP %": (((close - vwap) / vwap) * 100).round(2),
+    "120 Days": pd.NA,
+    "180 Days": pd.NA,
+    "52 Weeks High": df["Fifty Two Week High"],
+    "52 Weeks Low": df["Fifty Two Week Low"],
+    "Market Date": market_date,
+    "sector": sector,
+    "Date": market_date,
+    "date": market_date,
+})
 
-print("\nSector distribution:")
-print(df["sector"].value_counts(dropna=False))
+# ==================================================
+# Merge into historic CSV — skip rows already present for (date, Symbol)
+# ==================================================
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+CSV_PATH = PROJECT_ROOT / "data" / "raw" / "historic_stock_data" / "historic_stock_data.csv"
+CSV_PATH.parent.mkdir(parents=True, exist_ok=True)
 
-# Save daily stock data
-# Filenames/de-dup use MARKET_DATE (the date scraped from the page)
-# rather than TODAY, so the file always reflects the session the data
-# actually belongs to -- e.g. if the script runs on a day the market
-# was closed, or after hours, and the site is still showing the last
-# published session.
-stock_folder = PROJECT_ROOT / "data" / "raw" / "stock_data"
-stock_folder.mkdir(parents=True, exist_ok=True)
-
-daily_file = stock_folder / f"{MARKET_DATE:%Y-%m-%d}-stock_data.csv"
-df.to_csv(daily_file, index=False)
-
-# Update historical data without duplicating the scraped market date
-history_folder = PROJECT_ROOT / "data" / "raw" / "historic_stock_data"
-history_folder.mkdir(parents=True, exist_ok=True)
-
-history_file = history_folder / "historic_stock_data.csv"
-
-today_df = df.copy()
-today_df["Date"] = MARKET_DATE
-
-if history_file.exists():
-    old = pd.read_csv(history_file)
-    old["Date"] = pd.to_datetime(old["Date"], errors="coerce").dt.date
-    old = old[old["Date"] != MARKET_DATE]
-    historic_df = pd.concat([old, today_df], ignore_index=True)
-else:
-    historic_df = today_df
-
-historic_df.to_csv(history_file, index=False)
-
-print(f"Daily file     : {daily_file}")
-print(f"Historical file: {history_file}")
-print(f"Historical rows: {len(historic_df)}")
-
-# ============================================================
-# 10. OPTIONAL: UPLOAD DATA TO SNOWFLAKE
-# ============================================================
-# Snowflake is OPTIONAL.
-#
-# If connection/authentication/upload fails:
-#   1. Print the error.
-#   2. Skip Snowflake.
-#   3. Continue/finish the scraper normally.
-#
-# This keeps local CSV files independent from Snowflake.
-
-try:
-    # Import Snowflake only when we actually need it.
-    import snowflake.connector
-    from snowflake.connector.pandas_tools import write_pandas
-
-    # --------------------------------------------------------
-    # 10.1 CHECK SNOWFLAKE CREDENTIALS
-    # --------------------------------------------------------
-    required_env = [
-        "SNOWFLAKE_ACCOUNT",
-        "SNOWFLAKE_USER",
-        "SNOWFLAKE_PASSWORD",
-        "SNOWFLAKE_WAREHOUSE",
-    ]
-
-    missing_env = [
-        key for key in required_env
-        if not os.getenv(key)
-    ]
-
-    if missing_env:
-        print("\n========================================")
-        print("SNOWFLAKE SKIPPED")
-        print("========================================")
-        print("Missing Snowflake settings:", ", ".join(missing_env))
-        print("Local CSV files were saved successfully.")
+if CSV_PATH.exists():
+    existing_df = pd.read_csv(CSV_PATH)
+    if "date" in existing_df.columns and "Symbol" in existing_df.columns:
+        existing_keys = set(zip(existing_df["date"].astype(str), existing_df["Symbol"].astype(str)))
+        is_new = ~out.apply(lambda r: (str(r["date"]), str(r["Symbol"])) in existing_keys, axis=1)
+        print(f"  {(~is_new).sum()} row(s) already present — skipped.")
+        print(f"  {is_new.sum()} new row(s) will be appended.")
+        merged_df = pd.concat([existing_df, out[is_new]], ignore_index=True)
     else:
-        # ----------------------------------------------------
-        # 10.2 CREATE SNOWFLAKE CONNECTION
-        # ----------------------------------------------------
-        conn = None
+        merged_df = pd.concat([existing_df, out], ignore_index=True)
+else:
+    print("  No existing historic CSV found — creating a new one.")
+    merged_df = out
 
-        try:
-            conn = snowflake.connector.connect(
-                account=os.getenv("SNOWFLAKE_ACCOUNT"),
-                user=os.getenv("SNOWFLAKE_USER"),
-                password=os.getenv("SNOWFLAKE_PASSWORD"),
-                warehouse=os.getenv("SNOWFLAKE_WAREHOUSE"),
-                database="NEPSE_DB",
-                schema="NEPSE_SCHEMA"
-            )
-
-            print("\nSnowflake connection established successfully!")
-
-            # ------------------------------------------------
-            # 10.3 PREPARE COPY FOR SNOWFLAKE
-            # ------------------------------------------------
-            snow_df = df.copy()
-            snow_df["Date"] = MARKET_DATE
-
-            column_mapping = {
-                "S.No": "SNO", "Symbol": "SYMBOL", "Conf.": "CONF",
-                "Open": "OPEN", "High": "HIGH", "Low": "LOW",
-                "Close": "CLOSE", "LTP": "LTP",
-                "Close - LTP": "CLOSE_LTP",
-                "Close - LTP %": "CLOSE_LTP_PCT",
-                "VWAP": "VWAP", "Vol": "VOL",
-                "Prev. Close": "PREV_CLOSE",
-                "Turnover": "TURNOVER", "Trans.": "TRANS",
-                "Diff": "DIFF", "Range": "RANGE",
-                "Diff %": "DIFF_PCT", "Range %": "RANGE_PCT",
-                "VWAP %": "VWAP_PCT", "120 Days": "DAYS_120",
-                "180 Days": "DAYS_180",
-                "52 Weeks High": "WEEKS_52_HIGH",
-                "52 Weeks Low": "WEEKS_52_LOW",
-                "Market Date": "MARKET",
-                "sector": "SECTOR", "Date": "DATE"
-            }
-
-            snow_df.rename(columns=column_mapping, inplace=True)
-
-            # Standardize column names.
-            snow_df.columns = [
-                re.sub(
-                    r"[^A-Z0-9_]",
-                    "_",
-                    str(col).strip().upper()
-                ).strip("_")
-                for col in snow_df.columns
-            ]
-
-            expected_columns = [
-                "SNO", "SYMBOL", "CONF", "OPEN", "HIGH", "LOW", "CLOSE",
-                "LTP", "CLOSE_LTP", "CLOSE_LTP_PCT", "VWAP", "VOL",
-                "PREV_CLOSE", "TURNOVER", "TRANS", "DIFF", "RANGE",
-                "DIFF_PCT", "RANGE_PCT", "VWAP_PCT", "DAYS_120",
-                "DAYS_180", "WEEKS_52_HIGH", "WEEKS_52_LOW",
-                "MARKET", "SECTOR", "DATE"
-            ]
-
-            missing_columns = [
-                c for c in expected_columns
-                if c not in snow_df.columns
-            ]
-
-            if missing_columns:
-                raise ValueError(
-                    "Missing columns in Snowflake DataFrame: "
-                    f"{missing_columns}"
-                )
-
-            snow_df = snow_df[expected_columns]
-
-            numeric_columns = [
-                c for c in expected_columns
-                if c not in {
-                    "SYMBOL", "CONF", "MARKET", "SECTOR", "DATE"
-                }
-            ]
-
-            for col in numeric_columns:
-                snow_df[col] = pd.to_numeric(
-                    snow_df[col],
-                    errors="coerce"
-                )
-
-            snow_df["DATE"] = pd.to_datetime(
-                snow_df["DATE"],
-                errors="coerce"
-            ).dt.date
-
-            # ------------------------------------------------
-            # 10.4 UPLOAD
-            # ------------------------------------------------
-            success, nchunks, nrows, output = write_pandas(
-                conn=conn,
-                df=snow_df,
-                database="NEPSE_DB",
-                schema="NEPSE_SCHEMA",
-                table_name="SCRIPT_DATA",
-                auto_create_table=False,
-                overwrite=False,
-                quote_identifiers=False
-            )
-
-            print("\n========================================")
-            print("SNOWFLAKE UPLOAD RESULT")
-            print("========================================")
-            print("Success       :", success)
-            print("Rows inserted :", nrows)
-            print("Chunks        :", nchunks)
-            print("Table         : NEPSE_DB.NEPSE_SCHEMA.SCRIPT_DATA")
-
-            if success:
-                print("\nData successfully inserted into Snowflake.")
-            else:
-                print("\nSnowflake upload failed, but the local files are safe.")
-
-        except Exception as snowflake_error:
-            print("\n========================================")
-            print("SNOWFLAKE SKIPPED")
-            print("========================================")
-            print(f"Reason: {snowflake_error}")
-            print("Continuing without Snowflake...")
-
-        finally:
-            if conn is not None:
-                try:
-                    conn.close()
-                    print("Snowflake connection closed.")
-                except Exception as close_error:
-                    print(
-                        f"Could not close Snowflake connection: "
-                        f"{close_error}"
-                    )
-
-except ImportError as import_error:
-    print("\n========================================")
-    print("SNOWFLAKE SKIPPED")
-    print("========================================")
-    print(f"Snowflake package is not available: {import_error}")
-    print("Install it later if you want Snowflake uploads.")
-    print("Local CSV files are still available.")
-
-except Exception as unexpected_error:
-    print("\n========================================")
-    print("SNOWFLAKE SKIPPED")
-    print("========================================")
-    print(f"Unexpected Snowflake error: {unexpected_error}")
-    print("Continuing without Snowflake...")
-
-# ============================================================
-# 11. FINISHED
-# ============================================================
-
-print("\n====================================")
-print("Stock data scraping completed")
-print("====================================")
-print(f"Daily file     : {daily_file}")
-print(f"Historical file: {history_file}")
+merged_df.to_csv(CSV_PATH, index=False)
+print(f"Saved to: {CSV_PATH}")
+print(f"Total rows in historic file: {len(merged_df)}")
