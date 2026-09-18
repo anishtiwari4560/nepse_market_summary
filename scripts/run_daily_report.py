@@ -126,6 +126,48 @@ shutil.copy2(
     BROKER_FILE
 )
 
+# ==========================================
+# 16. TECHNICAL SIGNAL FILE
+# ==========================================
+
+TECHNICAL_SIGNAL_FILE = REPORT_DIR / "technical_signal.html"
+
+
+# ==========================================
+# 17. TECHNICAL SIGNAL OUTPUT FILE
+# ==========================================
+
+TECH_SIGNAL_FILE = SHOW_DIR / "tech_signal.html"
+
+
+# ==========================================
+# 18. CHECK TECHNICAL SIGNAL EXISTS
+# ==========================================
+
+if not TECHNICAL_SIGNAL_FILE.exists():
+    raise FileNotFoundError(
+        f"No technical signal report found at: {TECHNICAL_SIGNAL_FILE}"
+    )
+
+
+# ==========================================
+# 19. COPY TECHNICAL SIGNAL REPORT
+# ==========================================
+
+shutil.copy2(
+    TECHNICAL_SIGNAL_FILE,
+    TECH_SIGNAL_FILE
+)
+
+
+# ==========================================
+# 20. CONFIRM
+# ==========================================
+
+print()
+print(f"Technical signal report : {TECHNICAL_SIGNAL_FILE.name}")
+print(f"Saved as                : {TECH_SIGNAL_FILE}")
+
 
 # ==========================================
 # 15. CONFIRM

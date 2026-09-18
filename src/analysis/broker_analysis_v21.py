@@ -2180,8 +2180,10 @@ def build_site_nav_html() -> str:
       <div class="top-inner">
         <div class="brand">NEPSE Broker Analysis</div>
         <div id="navlinks" class="no-print">
-          <a href="index.html">Summary</a>
-          <a href="broker.html">Broker</a>
+        <a href="index.html">Summary</a>
+        <a href="broker.html">Broker</a>
+        <a href="technical_signal.html" class="active">Technical Signal</a>
+
         </div>
         <div class="navtools no-print">
           <button class="icon-btn" id="themeToggle" title="Toggle dark / light mode" aria-label="Toggle dark / light mode">&#9790;</button>

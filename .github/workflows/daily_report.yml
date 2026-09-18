@@ -204,6 +204,18 @@ jobs:
           python src/analysis/broker_analysis_v21.py
 
       # ==========================================
+      # 12.2.1. RUN  built technical report  (builds the html)
+      # ==========================================
+      - name: technical signal analysis
+        run: |
+
+          echo "=========================================="
+          echo "Running NEPSE Summary Report / techncal signal"
+          echo "=========================================="
+
+          python src/analysis/technical_signal.py
+
+      # ==========================================
       # 12.3.   refresh index.html with new .html file 
       # ==========================================
       - name: Run sector analysis report
