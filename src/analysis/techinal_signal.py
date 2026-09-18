@@ -772,15 +772,16 @@ function themeColors(){
     ? {bg:'#111A2B', grid:'#22304A80', muted:'#93A1B8', text:'#E7ECF3', accent:'#5B9BD5', green:'#3DDC84', red:'#FF6B6B'}
     : {bg:'#FFFFFF', grid:'#E2E8F080', muted:'#667085', text:'#16324F', accent:'#2C5580', green:'#198754', red:'#C0392B'};
 }
-const PLOTLY_CONFIG = {responsive:true, displaylogo:false, displayModeBar:false};
+const PLOTLY_CONFIG = {responsive:true, displaylogo:false, displayModeBar:false, scrollZoom:false, doubleClick:false, showAxisDragHandles:false, showAxisRangeEntryBoxes:false};
 function baseLayout(extra){
   const t = themeColors();
   return Object.assign({
     margin:{l:50,r:16,t:10,b:36},
     paper_bgcolor:'transparent', plot_bgcolor:'transparent',
     font:{color:t.muted, size:12}, showlegend:false,
-    xaxis:{gridcolor:t.grid, color:t.muted, zeroline:false},
-    yaxis:{gridcolor:t.grid, color:t.muted, zeroline:false},
+    dragmode:false,
+    xaxis:{gridcolor:t.grid, color:t.muted, zeroline:false, fixedrange:true},
+    yaxis:{gridcolor:t.grid, color:t.muted, zeroline:false, fixedrange:true},
     hoverlabel:{bgcolor:t.bg, bordercolor:t.grid, font:{color:t.text}},
   }, extra||{});
 }
@@ -796,8 +797,8 @@ function drawPriceChart(divId, dates, close){
   const yMin = Math.min(...valid), yMax = Math.max(...valid);
   const pad = (yMax-yMin)*0.12 || yMax*0.02 || 1;
   Plotly.newPlot(divId, [trace], baseLayout({
-    xaxis:{type:'category', gridcolor:t.grid, color:t.muted, tickangle:-45, automargin:true, nticks:8},
-    yaxis:{gridcolor:t.grid, color:t.muted, range:[yMin-pad, yMax+pad]},
+    xaxis:{type:'category', gridcolor:t.grid, color:t.muted, tickangle:-45, automargin:true, nticks:8, fixedrange:true},
+    yaxis:{gridcolor:t.grid, color:t.muted, range:[yMin-pad, yMax+pad], fixedrange:true},
   }), PLOTLY_CONFIG);
 }
 
@@ -812,8 +813,8 @@ function drawRsiChart(divId, dates, rsiValues){
     line:{color:t.accent, width:2}, hovertemplate:'%{x}<br>RSI(14): %{y:.1f}<extra></extra>', connectgaps:false,
   };
   Plotly.newPlot(divId, [refLine(70,t.red), refLine(50,t.muted,'dash'), refLine(30,t.green), trace], baseLayout({
-    xaxis:{type:'category', gridcolor:t.grid, color:t.muted, tickangle:-45, automargin:true, nticks:8},
-    yaxis:{gridcolor:t.grid, color:t.muted, range:[0,100]},
+    xaxis:{type:'category', gridcolor:t.grid, color:t.muted, tickangle:-45, automargin:true, nticks:8, fixedrange:true},
+    yaxis:{gridcolor:t.grid, color:t.muted, range:[0,100], fixedrange:true},
   }), PLOTLY_CONFIG);
 }
 
@@ -826,8 +827,8 @@ function drawMacdChart(divId, dates, macdValues, signalValues, histValues){
   const zeroLine = {x:[dates[0], dates[dates.length-1]], y:[0,0], mode:'lines', type:'scatter', line:{color:t.muted, width:1}, hoverinfo:'skip', showlegend:false};
   Plotly.newPlot(divId, [histTrace, zeroLine, macdTrace, signalTrace], baseLayout({
     margin:{l:50,r:16,t:30,b:36},
-    xaxis:{type:'category', gridcolor:t.grid, color:t.muted, tickangle:-45, automargin:true, nticks:8},
-    yaxis:{gridcolor:t.grid, color:t.muted},
+    xaxis:{type:'category', gridcolor:t.grid, color:t.muted, tickangle:-45, automargin:true, nticks:8, fixedrange:true},
+    yaxis:{gridcolor:t.grid, color:t.muted, fixedrange:true},
     showlegend:true, legend:{orientation:'h', y:1.2, font:{size:10,color:t.muted}},
     barmode:'relative',
   }), PLOTLY_CONFIG);
