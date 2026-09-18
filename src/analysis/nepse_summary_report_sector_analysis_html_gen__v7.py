@@ -2007,7 +2007,7 @@ footer{padding:26px 0 50px; text-align:center; color:var(--text-faint); font-siz
     <div id="navlinks" class="no-print">
       <a href="index.html">Summary</a>
       <a href="broker.html">Broker</a>
-      <a href="technical_signal.html" class="active">Technical Signal</a>
+      <a href="tech_signal.html" class="active">Technical Signal</a>
     </div>
     <div class="navtools no-print">
       <button class="icon-btn" id="menuToggle" title="Menu">&#9776;</button>
