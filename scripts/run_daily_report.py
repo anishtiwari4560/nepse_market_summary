@@ -27,41 +27,43 @@ SHOW_DIR.mkdir(parents=True, exist_ok=True)
 
 
 # ==========================================
-# 4. INDEX FILE
+# 4. INDEX FILE (target)
 # ==========================================
 
 INDEX_FILE = SHOW_DIR / "index.html"
 
 
 # ==========================================
-# 5. FIND HTML REPORTS
+# 5. FIND DATE-STAMPED NEPSE SUMMARY REPORTS
+#    Only match "*-nepse_summary.html" -- NOT every .html file in
+#    reports/, so technical_signal.html / broker.html etc. sitting in
+#    the same directory can never be mistaken for the summary report.
 # ==========================================
 
-html_files = [
-    file
-    for file in REPORT_DIR.glob("*.html")
-    if file.name != "index.html"
-]
+summary_html_files = list(REPORT_DIR.glob("*-nepse_summary.html"))
 
 
 # ==========================================
 # 6. CHECK REPORTS EXIST
 # ==========================================
 
-if not html_files:
+if not summary_html_files:
     raise FileNotFoundError(
-        "No HTML report found in the reports directory."
+        f"No '*-nepse_summary.html' report found in: {REPORT_DIR}"
     )
 
 
 # ==========================================
-# 7. FIND LATEST REPORT
+# 7. FIND LATEST REPORT (by date, using the filename's date prefix
+#    when present, falling back to mtime otherwise)
 # ==========================================
 
-latest_report = max(
-    html_files,
-    key=lambda file: file.stat().st_mtime
-)
+def _summary_sort_key(file: Path):
+    date_part = file.name.split("-nepse_summary.html")[0]
+    return (date_part, file.stat().st_mtime)
+
+
+latest_report = max(summary_html_files, key=_summary_sort_key)
 
 
 # ==========================================
@@ -126,22 +128,23 @@ shutil.copy2(
     BROKER_FILE
 )
 
+
 # ==========================================
-# 16. TECHNICAL SIGNAL FILE
+# 15. TECHNICAL SIGNAL FILE (fixed source path, never date-stamped)
 # ==========================================
 
 TECHNICAL_SIGNAL_FILE = REPORT_DIR / "technical_signal.html"
 
 
 # ==========================================
-# 17. TECHNICAL SIGNAL OUTPUT FILE
+# 16. TECHNICAL SIGNAL OUTPUT FILE
 # ==========================================
 
 TECH_SIGNAL_FILE = SHOW_DIR / "tech_signal.html"
 
 
 # ==========================================
-# 18. CHECK TECHNICAL SIGNAL EXISTS
+# 17. CHECK TECHNICAL SIGNAL EXISTS
 # ==========================================
 
 if not TECHNICAL_SIGNAL_FILE.exists():
@@ -151,7 +154,7 @@ if not TECHNICAL_SIGNAL_FILE.exists():
 
 
 # ==========================================
-# 19. COPY TECHNICAL SIGNAL REPORT
+# 18. COPY TECHNICAL SIGNAL REPORT
 # ==========================================
 
 shutil.copy2(
@@ -161,22 +164,16 @@ shutil.copy2(
 
 
 # ==========================================
-# 20. CONFIRM
-# ==========================================
-
-print()
-print(f"Technical signal report : {TECHNICAL_SIGNAL_FILE.name}")
-print(f"Saved as                : {TECH_SIGNAL_FILE}")
-
-
-# ==========================================
-# 15. CONFIRM
+# 19. CONFIRM
 # ==========================================
 
 print("Latest reports updated successfully.")
 print()
-print(f"Latest report        : {latest_report.name}")
-print(f"Saved as             : {INDEX_FILE}")
+print(f"Latest summary report : {latest_report.name}")
+print(f"Saved as              : {INDEX_FILE}")
 print()
-print(f"Latest broker report : {latest_broker_report.name}")
-print(f"Saved as             : {BROKER_FILE}")
+print(f"Latest broker report  : {latest_broker_report.name}")
+print(f"Saved as              : {BROKER_FILE}")
+print()
+print(f"Technical signal report : {TECHNICAL_SIGNAL_FILE.name}")
+print(f"Saved as                : {TECH_SIGNAL_FILE}")

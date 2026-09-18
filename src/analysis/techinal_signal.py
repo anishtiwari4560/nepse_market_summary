@@ -701,7 +701,7 @@ main.container{padding-top:24px; padding-bottom:60px;}
     <div id="navlinks" class="no-print">
       <a href="index.html">Summary</a>
       <a href="broker.html">Broker</a>
-      <a href="tech_signal.html" class="active">Technical Signal</a>
+      <a href="tech_signal.html">Technical Signal</a>
     </div>
     <div class="navtools no-print">
       <button class="icon-btn" id="menuToggle" title="Menu">&#9776;</button>
