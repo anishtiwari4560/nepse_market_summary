@@ -7,6 +7,7 @@ from pathlib import Path
 from datetime import date, datetime
 import re
 import json
+import math
 import difflib
 import numpy as np
 import pandas as pd
@@ -78,6 +79,8 @@ if not CSV_PATH.exists():
     )
 
 df = pd.read_csv(CSV_PATH)
+# Division-by-zero rows in the source CSV can carry +/-inf; treat as missing.
+df = df.replace([np.inf, -np.inf], np.nan)
 df["Date"] = pd.to_datetime(df["Date"], format="mixed")
 df = df.sort_values("Date").drop_duplicates(subset=["Date"], keep="last")
 
@@ -160,6 +163,10 @@ nepse_full["NEPSE_Turnover_SMA20"] = nepse_full["NEPSE_Turnover"].rolling(20, mi
 nepse_full["NEPSE_Turnover_SMA60"] = nepse_full["NEPSE_Turnover"].rolling(60, min_periods=60).mean()
 nepse_full["NEPSE_Vol20"] = nepse_full["NEPSE_Pct Change"].rolling(20, min_periods=10).std()
 
+# Derived ratios above can still produce inf (e.g. zero Open); clean again.
+nepse = nepse.replace([np.inf, -np.inf], np.nan)
+nepse_full = nepse_full.replace([np.inf, -np.inf], np.nan)
+
 latest = nepse.iloc[-1]
 
 daily_volatility = nepse["NEPSE_Pct Change"].std()
@@ -224,6 +231,7 @@ def load_sector_analysis_data():
         )
 
     sector_df = pd.read_csv(SECTOR_CSV_PATH)
+    sector_df = sector_df.replace([np.inf, -np.inf], np.nan)
     sector_df["Date"] = pd.to_datetime(
         sector_df["Date"],
         format="mixed"
@@ -260,7 +268,7 @@ def compute_sector_breadth(sector_data, sector_names):
         if col not in sector_data.columns:
             continue
         val = pd.to_numeric(latest_row.get(col), errors="coerce")
-        if pd.notna(val):
+        if pd.notna(val) and np.isfinite(val):
             ranked.append((sector, float(val)))
 
     advancers = sum(1 for _, v in ranked if v > 0)
@@ -613,6 +621,8 @@ def load_top_gainer_loser_data(canonical_sector_labels=None):
         )
 
     stock_df = pd.read_csv(HISTORIC_STOCK_CSV_PATH)
+    # Division-by-zero rows in the source can carry +/-inf; treat as missing.
+    stock_df = stock_df.replace([np.inf, -np.inf], np.nan)
 
     stock_df["Date"] = pd.to_datetime(
         stock_df["Date"],
@@ -656,6 +666,9 @@ def load_top_gainer_loser_data(canonical_sector_labels=None):
     # they're computed on the FULL loaded history before the frame
     # is trimmed to the display window below.
     stock_df = _compute_stock_derived_metrics(stock_df)
+
+    # Derived ratios can still yield inf; make sure none survive.
+    stock_df = stock_df.replace([np.inf, -np.inf], np.nan)
 
     latest_7_dates = (
         stock_df["Date"]
@@ -1070,8 +1083,14 @@ _SCORE_WEIGHTS = {
 
 def _clip_scale(value, lo, hi):
     """Map value in [lo, hi] linearly onto [0, 100]; None if value is
-    NaN/None (factor stays unavailable, never defaulted)."""
-    if value is None or (isinstance(value, float) and np.isnan(value)):
+    NaN/inf/None (factor stays unavailable, never defaulted)."""
+    if value is None:
+        return None
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(value):
         return None
     v = max(lo, min(hi, value))
     return (v - lo) / (hi - lo) * 100
@@ -1118,7 +1137,9 @@ def compute_opportunity_scores(latest_day_df, technical_df, date_col_available=T
             "volume_confirmation": _clip_scale(factors_raw["volume_confirmation"], 0, 3),
             "trend": _clip_scale(factors_raw["trend"], -10, 10),
             "vwap_position": _clip_scale(factors_raw["vwap_position"], -5, 5),
-            "week52_position": factors_raw["week52_position"],
+            # 52-week position is already on a 0-100 scale, but still
+            # needs the finite check (inf would otherwise leak through).
+            "week52_position": _clip_scale(factors_raw["week52_position"], 0, 100),
             "liquidity": _clip_scale(factors_raw["liquidity"], 0, 3),
         }
 
@@ -1157,14 +1178,30 @@ opportunity_scores = compute_opportunity_scores(
 
 
 def _safe_num(value):
-    """Convert to a plain JSON-safe float, or None for NaN/invalid."""
+    """Convert to a plain JSON-safe float, or None for NaN/inf/invalid."""
     try:
         f = float(value)
     except (TypeError, ValueError):
         return None
-    if f != f:  # NaN check without importing math
+    return f if math.isfinite(f) else None
+
+
+def _sanitize(obj, path="payload", bad=None):
+    """Recursively make a payload JSON-safe: replace NaN/+-inf floats
+    with None and convert numpy scalars to plain Python types. The path
+    of every replaced non-finite value is appended to `bad` (if given)
+    so the underlying data problem stays visible instead of hidden."""
+    if isinstance(obj, dict):
+        return {k: _sanitize(v, f"{path}.{k}", bad) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize(v, f"{path}[{i}]", bad) for i, v in enumerate(obj)]
+    if isinstance(obj, np.generic):
+        obj = obj.item()
+    if isinstance(obj, float) and not math.isfinite(obj):
+        if bad is not None:
+            bad.append(path)
         return None
-    return f
+    return obj
 
 
 def extract_gainers_losers(stock_df, latest_date, n=None):
@@ -1625,7 +1662,7 @@ def build_report_payload():
         "decliners": sector_breadth["decliners"],
         "unchanged": sector_breadth["unchanged"],
         "ranked": [
-            {"sector": clean_index_title(s), "pct": v}
+            {"sector": clean_index_title(s), "pct": _safe_num(v)}
             for s, v in sector_breadth["ranked"]
         ],
     }
@@ -3020,7 +3057,20 @@ def generate_html_report():
     """Build the interactive HTML report from the processed
     DataFrames above, and write it to OUTPUT_HTML."""
     payload = build_report_payload()
+
+    # Safety net: replace any NaN/inf that slipped past _safe_num (and
+    # convert numpy scalars) so json.dumps(allow_nan=False) cannot fail.
+    # Every replaced path is printed so bad source data stays visible.
+    bad_paths = []
+    payload = _sanitize(payload, bad=bad_paths)
+    if bad_paths:
+        print(f"[warn] {len(bad_paths)} non-finite value(s) replaced with null, e.g.:")
+        for p in bad_paths[:15]:
+            print("   ", p)
+
     payload_json = json.dumps(payload, allow_nan=False)
+    # Prevent a literal "</script>" inside the data from closing the tag early.
+    payload_json = payload_json.replace("</", "<\\/")
 
     html = HTML_TEMPLATE.replace("__REPORT_DATA_JSON__", payload_json)
     html = html.replace("__REPORT_JS__", REPORT_JS)
