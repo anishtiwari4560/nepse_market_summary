@@ -35,6 +35,7 @@ below for the exact formulas.
 from pathlib import Path
 from datetime import date
 import json
+import math
 import numpy as np
 import pandas as pd
 
@@ -1380,9 +1381,42 @@ def _safe_num(value):
         f = float(value)
     except (TypeError, ValueError):
         return None
-    if f != f:  # NaN check without importing math
+    if not math.isfinite(f):  # catches NaN, +inf and -inf
         return None
     return f
+
+
+def _sanitize_json(obj):
+    """Recursively convert anything json.dumps(allow_nan=False) would
+    reject (NaN, +/-inf, numpy scalars/arrays, pandas NA/Timestamp) into
+    a JSON-safe value. Non-finite floats become None (-> JS null)."""
+    if obj is None or isinstance(obj, (str, bool)):
+        return obj
+    if isinstance(obj, dict):
+        return {str(k): _sanitize_json(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple, set)):
+        return [_sanitize_json(v) for v in obj]
+    if isinstance(obj, np.ndarray):
+        return [_sanitize_json(v) for v in obj.tolist()]
+    if isinstance(obj, np.bool_):
+        return bool(obj)
+    if isinstance(obj, (np.integer,)):
+        return int(obj)
+    if isinstance(obj, (float, np.floating)):
+        f = float(obj)
+        return f if math.isfinite(f) else None
+    if isinstance(obj, int):
+        return obj
+    if obj is pd.NaT:
+        return None
+    if isinstance(obj, (pd.Timestamp, date)):
+        return str(obj)
+    try:
+        if pd.isna(obj):
+            return None
+    except (TypeError, ValueError):
+        pass
+    return str(obj)
 
 
 def _safe_str(value):
@@ -2475,7 +2509,7 @@ def generate_html_report():
     """Build the single-page Technical Signal HTML and write it to
     OUTPUT_HTML."""
     payload = build_payload()
-    payload_json = json.dumps(payload, allow_nan=False)
+    payload_json = json.dumps(_sanitize_json(payload), allow_nan=False)
 
     html = HTML_TEMPLATE.replace("__REPORT_DATA_JSON__", payload_json)
     html = html.replace("__REPORT_JS__", REPORT_JS)
