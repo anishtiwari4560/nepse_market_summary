@@ -1744,209 +1744,223 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 <meta name="robots" content="index, follow">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/plotly.js/2.29.1/plotly.min.js"></script>
 <style>
+/* ===== NMI design system: tokens (identical across all three reports) ===== */
 :root{
-  --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#F8FAFC; --border:#E2E8F0;
-  --text:#16324F; --text-muted:#667085; --text-faint:#98A2B3;
-  --accent:#16324F; --accent-2:#2C5580;
-  --green:#198754; --green-bg:#EAF6EF; --red:#C0392B; --red-bg:#FBEDEA;
-  --shadow:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.08);
-  --radius:10px; --nav-h:60px; --grid:#E2E8F080;
+  --bg:#F4F6FA; --surface:#FFFFFF; --surface-2:#F6F8FB; --border:#DDE3EC;
+  --text:#0F2340; --text-muted:#566480; --text-faint:#7A869B;
+  --accent:#0E9F8A; --accent-2:#0E9F8A; --accent-bg:rgba(14,159,138,.10);
+  --green:#12896F; --green-bg:rgba(18,137,111,.10);
+  --red:#C93C37; --red-bg:rgba(201,60,55,.10);
+  --neutral:#8A99B3; --float:0 8px 24px rgba(15,35,64,.15);
+  --radius:12px; --nav-h:60px;
 }
 [data-theme="dark"]{
-  --bg:#0B1220; --surface:#111A2B; --surface-2:#0F1729; --border:#22304A;
-  --text:#E7ECF3; --text-muted:#93A1B8; --text-faint:#647089;
-  --accent:#5B9BD5; --accent-2:#7FB3E8;
-  --green:#3DDC84; --green-bg:#0F2A1E; --red:#FF6B6B; --red-bg:#2C1414;
-  --shadow:0 1px 2px rgba(0,0,0,.4); --grid:#22304A80;
+  --bg:#0A1424; --surface:#101C32; --surface-2:#0C1729; --border:#1E2D48;
+  --text:#F1F5FB; --text-muted:#A3B1C6; --text-faint:#8392AD;
+  --accent:#2DD4BF; --accent-2:#2DD4BF; --accent-bg:rgba(45,212,191,.12);
+  --green:#2DD4A8; --green-bg:rgba(45,212,168,.12);
+  --red:#F4635F; --red-bg:rgba(244,99,95,.12);
+  --neutral:#5E7194; --float:0 8px 24px rgba(0,0,0,.45);
 }
 *{box-sizing:border-box;}
 html{scroll-behavior:smooth;}
 body{
   margin:0; background:var(--bg); color:var(--text);
   font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
-  font-size:14px; line-height:1.5; -webkit-font-smoothing:antialiased;
+  font-size:15px; line-height:1.5; -webkit-font-smoothing:antialiased; font-variant-numeric:tabular-nums;
 }
-a{color:var(--accent-2);}
-.container{max-width:1240px;margin:0 auto;padding:0 20px;}
+a{color:var(--accent);}
+.container{max-width:1240px; margin:0 auto; padding:0 24px;}
 
-/* ---------- Common dashboard shell (sidebar) -- same as Broker Analysis ---------- */
+/* ===== Shell: sidebar ===== */
 #sidebar{
   position:fixed; top:0; left:0; bottom:0; width:260px; z-index:200;
   background:var(--surface); border-right:1px solid var(--border);
   display:flex; flex-direction:column; overflow-y:auto;
 }
-.sb-brand{padding:22px 20px 18px; border-bottom:1px solid var(--border);}
-.sb-title{font-weight:800; font-size:14px; letter-spacing:.06em; color:var(--text); line-height:1.3;}
-.sb-sub{font-size:11.5px; color:var(--text-muted); margin-top:4px;}
-.sb-group{padding:18px 12px 4px;}
-.sb-group-label{font-size:10.5px; font-weight:700; letter-spacing:.09em; color:var(--text-faint); padding:0 10px 8px; text-transform:uppercase;}
-.sb-link{
-  display:flex; align-items:center; gap:10px; padding:9px 10px; margin-bottom:2px;
-  border-radius:8px; border-left:3px solid transparent;
-  font-size:13px; font-weight:600; color:var(--text-muted); text-decoration:none; transition:.15s;
+.sb-brand{display:flex; align-items:center; gap:12px; padding:22px 20px 20px; border-bottom:1px solid var(--border);}
+.sb-logo{
+  flex:none; width:38px; height:38px; border-radius:10px; background:var(--accent); color:#06121F;
+  display:flex; align-items:center; justify-content:center; font-weight:800; font-size:13px; letter-spacing:.02em;
 }
-.sb-link:hover{background:var(--surface-2); color:var(--accent);}
-.sb-link.active{background:var(--surface-2); color:var(--accent); border-left-color:var(--accent-2);}
+.sb-title{font-weight:800; font-size:13.5px; letter-spacing:.05em; line-height:1.25; color:var(--text);}
+.sb-sub{font-size:12.5px; color:var(--text-muted); margin-top:3px; line-height:1.3;}
+.sb-group{padding:18px 12px 4px;}
+.sb-group-label{font-size:12.5px; font-weight:700; letter-spacing:.09em; color:var(--text-faint); padding:0 12px 8px; text-transform:uppercase;}
+.sb-link{
+  display:flex; align-items:center; padding:10px 12px; margin-bottom:2px;
+  border-radius:8px; border-left:3px solid transparent;
+  font-size:14px; font-weight:600; color:var(--text-muted); text-decoration:none; transition:.15s;
+}
+.sb-link:hover{background:var(--surface-2); color:var(--text);}
+.sb-link.active{background:var(--accent-bg); color:var(--accent); border-left-color:var(--accent);}
 .content{margin-left:260px; min-width:0;}
-.container{max-width:1240px; margin:0 auto; padding:0 20px;}
 .navtools{display:flex; align-items:center; gap:8px;}
 .icon-btn{
-  border:1px solid var(--border); background:var(--surface-2); color:var(--text);
-  width:34px; height:34px; border-radius:8px; display:flex; align-items:center; justify-content:center;
-  cursor:pointer; font-size:15px;
+  border:1px solid var(--border); background:var(--surface); color:var(--text);
+  width:38px; height:38px; border-radius:10px; display:flex; align-items:center; justify-content:center;
+  cursor:pointer; font-size:16px;
 }
-.icon-btn:hover{border-color:var(--accent-2);}
+.icon-btn:hover{border-color:var(--accent);}
 #mobilebar{display:none;}
 #sbOverlay{display:none;}
 @media(max-width:860px){
-  #sidebar{transform:translateX(-100%); transition:transform .2s ease; box-shadow:none;}
-  #sidebar.open{transform:translateX(0); box-shadow:var(--shadow);}
-  #sbOverlay.open{display:block; position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:150;}
+  #sidebar{transform:translateX(-100%); transition:transform .2s ease;}
+  #sidebar.open{transform:translateX(0);}
+  #sbOverlay.open{display:block; position:fixed; inset:0; background:rgba(0,0,0,.55); z-index:150;}
   .content{margin-left:0;}
   #mobilebar{
     display:flex; align-items:center; gap:12px; position:sticky; top:0; z-index:100;
     height:var(--nav-h); padding:0 16px; background:var(--surface); border-bottom:1px solid var(--border);
   }
-  #mobilebar .mb-brand{font-weight:800; font-size:13px; letter-spacing:.05em;}
+  #mobilebar .mb-brand{font-weight:800; font-size:13.5px; letter-spacing:.05em;}
+  .container{padding:0 16px;}
 }
 
-/* ---------- Header ---------- */
-header.report-header{
-  background:linear-gradient(180deg,var(--surface) 0%, var(--bg) 100%);
-  border-bottom:1px solid var(--border); padding:28px 0 20px;
-}
+/* ===== Shell: page header ===== */
+header.report-header{padding:32px 0 8px;}
 .hdr-row{display:flex; align-items:flex-start; justify-content:space-between; gap:16px;}
-.eyebrow{font-size:12px; font-weight:700; letter-spacing:.08em; color:var(--text-muted); text-transform:uppercase;}
-h1.report-title{font-size:30px; margin:4px 0 2px; letter-spacing:-.02em;}
-.report-sub{color:var(--text-muted); font-size:14px; margin-bottom:0;}
+h1.report-title{font-size:32px; line-height:1.15; margin:0 0 6px; letter-spacing:-.02em; font-weight:800;}
+.report-sub{color:var(--text-muted); font-size:15px;}
 
-/* ---------- Technical Signal page content ---------- */
-main.container{padding-top:24px; padding-bottom:60px;}
-.search-label{font-size:11px; font-weight:700; letter-spacing:.07em; text-transform:uppercase; color:var(--text-muted); margin:0 0 6px;}
-#lookup{scroll-margin-top:16px;}
-.ts-wrap{max-width:1100px; margin:0 auto;}
-.warn-box{background:var(--red-bg); color:var(--red); border-radius:8px; padding:10px 14px; font-size:12.5px; margin-bottom:14px;}
-.search-box{position:relative; margin-bottom:18px;}
-.search-input{width:100%; padding:12px 14px; font-size:15px; border-radius:var(--radius); border:1px solid var(--border); background:var(--surface); color:var(--text); outline:none;}
-.search-input:focus{border-color:var(--accent-2);}
-.ac-dropdown{position:absolute; top:calc(100% + 4px); left:0; right:0; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); max-height:280px; overflow-y:auto; z-index:20; box-shadow:var(--shadow);}
-.ac-item{display:flex; justify-content:space-between; align-items:center; padding:9px 14px; cursor:pointer; font-size:13.5px;}
-.ac-item:hover, .ac-item.hi{background:var(--surface-2);}
-.ac-item .ac-sub{color:var(--text-faint); font-size:11.5px;}
-.ac-empty{padding:12px 14px; color:var(--text-faint); font-size:13px;}
-.card{background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); box-shadow:var(--shadow);}
-.panel-head{display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px; padding:16px 18px; border-bottom:1px solid var(--border);}
-.panel-head h2{margin:0; font-size:18px; color:var(--text);}
-.panel-head .sub{font-size:12.5px; color:var(--text-muted); margin-top:2px;}
-.kind-badge{display:inline-block; font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; padding:2px 9px; border-radius:999px; background:var(--surface-2); color:var(--text-muted); border:1px solid var(--border); margin-right:8px;}
-.close-block{text-align:right;}
-.close-val{font-size:22px; font-weight:800; color:var(--text);}
-.close-note{font-size:11.5px; color:var(--text-faint);}
-.tech-card{display:flex; flex-wrap:wrap;}
-.tech-col{flex:1 1 220px; padding:14px 18px; border-right:1px solid var(--border);}
-.tech-col:last-child{border-right:none;}
-.tech-col h5{margin:0 0 12px; padding-bottom:8px; border-bottom:1px solid var(--border); font-size:11.5px; font-weight:800; text-transform:uppercase; letter-spacing:.06em; color:var(--text-muted);}
-.tech-row{display:flex; justify-content:space-between; padding:4px 0; font-size:13.5px;}
-.tech-row span:first-child{color:var(--text-muted);}
-.tech-row b{font-size:14.5px; color:var(--text);}
-.tech-badge{display:inline-block; padding:2px 10px; border-radius:999px; font-weight:700; font-size:11.5px;}
+/* ===== Shared components ===== */
+main.container{padding-top:16px; padding-bottom:56px;}
+.ts-wrap{max-width:1180px; margin:0 auto;}
+.card{background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:22px;}
+.sec-title{margin:0 0 14px; font-size:17px; font-weight:700; color:var(--text); letter-spacing:-.005em;}
+.lbl{font-size:12.5px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; color:var(--text-muted);}
+.na{color:var(--text-faint); font-size:14px;}
+.warn-box{background:var(--red-bg); color:var(--red); border-radius:10px; padding:12px 16px; font-size:14px; margin-bottom:14px;}
+.note{border:1px dashed var(--border); border-radius:10px; padding:12px 16px; font-size:14px; color:var(--text-muted);}
+.foot-note{font-size:13px; color:var(--text-faint); padding:2px 4px 0; line-height:1.55;}
+.stack{display:flex; flex-direction:column; gap:16px;}
+.tech-badge{display:inline-block; padding:3px 12px; border-radius:999px; font-weight:700; font-size:13px; white-space:nowrap;}
 .tech-badge.tone-pos{background:var(--green-bg); color:var(--green);}
 .tech-badge.tone-neg{background:var(--red-bg); color:var(--red);}
 .tech-badge.tone-neutral{background:var(--surface-2); color:var(--text-muted); border:1px solid var(--border);}
-.na{color:var(--text-faint); font-size:12.5px;}
-.tech-disclaimer{font-size:11px; color:var(--text-faint); padding:10px 18px; border-top:1px solid var(--border);}
-.chart-section{padding:16px 18px; border-top:1px solid var(--border);}
-.chart-section h4{margin:0 0 4px; font-size:13px; color:var(--text);}
-.chart-section p{margin:0 0 8px; font-size:12px; color:var(--text-faint);}
-.chart-box{width:100%;}
-.sr-section{padding:16px 18px; border-top:1px solid var(--border);}
-.sr-section h4{margin:0 0 10px; font-size:13px; color:var(--text);}
-.sr-summary{display:flex; flex-wrap:wrap; gap:10px; margin-bottom:12px;}
-.sr-stat{flex:1 1 150px; background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:10px 12px;}
-.sr-stat .sr-stat-label{font-size:10.5px; text-transform:uppercase; letter-spacing:.04em; color:var(--text-muted); margin-bottom:3px;}
-.sr-stat .sr-stat-val{font-size:15px; font-weight:800; color:var(--text);}
-.sr-cols{display:flex; flex-wrap:wrap; gap:14px;}
-.sr-col{flex:1 1 260px; min-width:240px;}
-.sr-col h6{margin:0 0 6px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.05em;}
-.sr-col.support h6{color:var(--green);}
-.sr-col.resistance h6{color:var(--red);}
-.sr-zone{border:1px solid var(--border); border-radius:8px; padding:8px 10px; margin-bottom:6px; font-size:12.5px;}
-.sr-zone-range{font-weight:700; color:var(--text);}
-.sr-zone-meta{display:flex; justify-content:space-between; color:var(--text-muted); font-size:11.5px; margin-top:3px;}
-.sr-zone-score{font-weight:700;}
-.sr-col.support .sr-zone{border-left:3px solid var(--green); background:var(--green-bg);}
-.sr-col.resistance .sr-zone{border-left:3px solid var(--red); background:var(--red-bg);}
-.sr-col.support h6::before, .sr-col.resistance h6::before{content:''; display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:6px;}
-.sr-col.support h6::before{background:var(--green);}
-.sr-col.resistance h6::before{background:var(--red);}
-.sr-empty{color:var(--text-faint); font-size:12.5px; padding:4px 0;}
-.sr-flags{display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;}
-.fib-table-wrap{overflow-x:auto; margin-top:4px;}
-.fib-table{width:100%; border-collapse:collapse; font-size:12.5px;}
-.fib-table th{text-align:left; padding:6px 8px; font-size:10.5px; text-transform:uppercase; letter-spacing:.04em; color:var(--text-muted); border-bottom:1px solid var(--border); white-space:nowrap;}
-.fib-table td{padding:6px 8px; border-bottom:1px solid var(--border); color:var(--text); white-space:nowrap;}
-.fib-table tbody tr:last-child td{border-bottom:none;}
-.empty-state{padding:40px 20px; text-align:center; color:var(--text-faint); font-size:14px;}
+.kind-badge{display:inline-block; font-size:12.5px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; padding:3px 10px; border-radius:999px; background:var(--accent-bg); color:var(--accent);}
 
-/* ---------- Summary strip: the "at a glance" takeaway ---------- */
-.summary-strip{display:flex; flex-wrap:wrap; align-items:center; gap:18px; padding:16px 18px; border-bottom:1px solid var(--border); background:var(--surface-2);}
-.summary-price{display:flex; align-items:baseline; gap:8px;}
-.summary-price .sp-val{font-size:26px; font-weight:800; color:var(--text);}
-.summary-change{display:flex; align-items:center; gap:5px; font-size:13.5px; font-weight:700;}
+/* ===== Instrument search ===== */
+.search-box{position:relative; margin:8px 0 16px;}
+.search-input{width:100%; padding:15px 18px; font-size:16px; border-radius:var(--radius); border:1px solid var(--border); background:var(--surface); color:var(--text); outline:none;}
+.search-input::placeholder{color:var(--text-faint);}
+.search-input:focus{border-color:var(--accent);}
+.ac-dropdown{position:absolute; top:calc(100% + 6px); left:0; right:0; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); max-height:320px; overflow-y:auto; z-index:20; box-shadow:var(--float);}
+.ac-item{display:flex; justify-content:space-between; align-items:center; gap:12px; padding:11px 18px; cursor:pointer; font-size:15px;}
+.ac-item:hover, .ac-item.hi{background:var(--accent-bg);}
+.ac-item .ac-sub{color:var(--text-faint); font-size:13px;}
+.ac-empty{padding:14px 18px; color:var(--text-faint); font-size:14px;}
+
+/* ===== Instrument overview ===== */
+.overview{display:grid; grid-template-columns:1.2fr 1fr 1fr; gap:24px; align-items:center;}
+.ov-name{display:flex; align-items:center; flex-wrap:wrap; gap:12px;}
+.ov-name h2{margin:0; font-size:26px; line-height:1.2; font-weight:800; letter-spacing:-.01em;}
+.ov-sub{font-size:14px; color:var(--text-muted); margin-top:4px;}
+.ov-price .sp-val{font-size:36px; line-height:1.1; font-weight:800; color:var(--text);}
+.summary-change{display:flex; align-items:center; gap:6px; font-size:16px; font-weight:700; margin-top:6px;}
 .summary-change.pos{color:var(--green);} .summary-change.neg{color:var(--red);} .summary-change.flat{color:var(--text-muted);}
-.tri{display:inline-block; font-size:11px; line-height:1;}
-.summary-periods{display:flex; gap:14px; font-size:12px; color:var(--text-muted);}
-.summary-periods b{color:var(--text); font-weight:700;}
-.summary-verdict{margin-left:auto; display:flex; align-items:center; gap:8px;}
-.verdict-badge{font-size:12.5px; font-weight:800; padding:5px 14px; border-radius:999px; letter-spacing:.02em;}
+.tri{display:inline-block; font-size:12.5px; line-height:1;}
+.ov-side{display:flex; flex-direction:column; align-items:flex-end; gap:8px; text-align:right;}
+.summary-verdict{display:flex; align-items:center; gap:10px;}
+.verdict-badge{font-size:14px; font-weight:800; padding:6px 16px; border-radius:999px;}
 .verdict-badge.tone-pos{background:var(--green-bg); color:var(--green);}
 .verdict-badge.tone-neg{background:var(--red-bg); color:var(--red);}
-.verdict-badge.tone-neutral{background:var(--surface); color:var(--text-muted); border:1px solid var(--border);}
-.verdict-why{position:relative;}
-.verdict-why summary{list-style:none; cursor:pointer; font-size:11px; color:var(--text-faint); user-select:none;}
+.verdict-badge.tone-neutral{background:var(--surface-2); color:var(--text-muted); border:1px solid var(--border);}
+.verdict-why{position:relative; text-align:left;}
+.verdict-why summary{list-style:none; cursor:pointer; font-size:13px; color:var(--text-faint); user-select:none;}
 .verdict-why summary::-webkit-details-marker{display:none;}
 .verdict-why summary::after{content:'why?'; text-decoration:underline dotted;}
 .verdict-why[open] summary::after{content:'hide';}
-.verdict-why-body{position:absolute; right:0; top:calc(100% + 6px); z-index:15; background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:10px 12px; box-shadow:var(--shadow); width:230px; font-size:11.5px; color:var(--text-muted);}
-.verdict-why-body ul{margin:0; padding-left:16px;}
-@media(max-width:640px){.summary-strip{padding:14px;} .summary-verdict{margin-left:0; width:100%; justify-content:space-between;} .verdict-why-body{right:auto; left:0;}}
+.verdict-why-body{position:absolute; right:0; top:calc(100% + 8px); z-index:15; background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:12px 14px; box-shadow:var(--float); width:260px; font-size:13.5px; color:var(--text-muted);}
+.verdict-why-body ul{margin:0; padding-left:18px;}
+.summary-periods{display:flex; gap:16px; font-size:14px; color:var(--text-muted);}
+.summary-periods b{color:var(--text); font-weight:700;}
 
-/* ---------- Section headers: colored left border + icon+label ---------- */
-.section-head{display:flex; align-items:center; gap:8px; padding:14px 18px 0;}
-.section-head .sh-icon{width:3px; height:15px; border-radius:2px; background:var(--accent-2); display:inline-block;}
-.section-head h4{margin:0; font-size:13px; color:var(--text); text-transform:uppercase; letter-spacing:.04em; font-weight:700;}
-.tech-card{border-left:3px solid var(--accent-2);}
-.sr-section{border-left:3px solid var(--green);}
-.fib-section{border-left:3px solid var(--accent);}
-.chart-section{border-left:3px solid var(--border);}
+/* ===== Indicator cards (four, equal size) ===== */
+.ind-grid{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px;}
+.ind-card{display:flex; flex-direction:column; min-height:220px; padding:20px;}
+.ind-card h5{margin:0 0 14px; font-size:13px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; color:var(--text-muted);}
+.tech-row{display:flex; justify-content:space-between; align-items:center; gap:10px; padding:7px 0; font-size:15px;}
+.tech-row span:first-child{color:var(--text-muted);}
+.tech-row b{font-size:16px; color:var(--text);}
+.rsi-gauge-wrap{display:flex; flex-direction:column; align-items:center; gap:2px; margin-bottom:10px;}
+.rsi-gauge-num{font-size:28px; line-height:1.1; font-weight:800; color:var(--text);}
 
-/* ---------- RSI gauge ---------- */
-.rsi-gauge-wrap{display:flex; align-items:center; gap:10px;}
-.rsi-gauge-num{font-size:20px; font-weight:800; color:var(--text);}
-.zone-dot{display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:5px;}
+/* ===== Moving averages & volume ===== */
+.ma-grid{display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px;}
+.ma-stat{background:var(--surface-2); border:1px solid var(--border); border-radius:10px; padding:14px 16px;}
+.ma-stat .ma-label{font-size:12.5px; text-transform:uppercase; letter-spacing:.05em; color:var(--text-muted); margin-bottom:6px; font-weight:600;}
+.ma-stat .ma-val{font-size:20px; font-weight:800; color:var(--text);}
+.ma-flags{display:flex; flex-wrap:wrap; gap:8px; margin-top:14px;}
+.range-bar-wrap{margin-top:12px;}
+.range-bar{position:relative; height:6px; border-radius:4px; background:var(--border);}
+.range-bar-marker{position:absolute; top:-5px; width:3px; height:16px; background:var(--accent); border-radius:2px; transform:translateX(-1px);}
+.range-bar-labels{display:flex; justify-content:space-between; gap:8px; font-size:12.5px; color:var(--text-muted); margin-top:8px;}
 
-/* ---------- Price range bar (period low -- marker -- period high) ---------- */
-.range-bar-wrap{margin-top:6px;}
-.range-bar{position:relative; height:6px; border-radius:4px; background:linear-gradient(90deg, var(--green) 0%, var(--border) 50%, var(--red) 100%); opacity:.55;}
-.range-bar-marker{position:absolute; top:-4px; width:2px; height:14px; background:var(--text); border-radius:1px; transform:translateX(-1px);}
-.range-bar-labels{display:flex; justify-content:space-between; font-size:10.5px; color:var(--text-faint); margin-top:4px;}
+/* ===== Support & resistance / Fibonacci ===== */
+.dual{display:flex; flex-direction:column; gap:16px;}
+.sr-section{background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:22px;}
+.sr-section h4{margin:0 0 14px; font-size:17px; font-weight:700; color:var(--text);}
+.sr-summary{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-bottom:16px;}
+.sr-stat{background:var(--surface-2); border:1px solid var(--border); border-radius:10px; padding:12px 14px;}
+.sr-stat .sr-stat-label{font-size:12.5px; text-transform:uppercase; letter-spacing:.05em; color:var(--text-muted); margin-bottom:4px; font-weight:600;}
+.sr-stat .sr-stat-val{font-size:18px; font-weight:800; color:var(--text);}
+.sr-cols{display:grid; grid-template-columns:1fr 1fr; gap:16px;}
+.sr-col h6{margin:0 0 8px; font-size:13px; font-weight:700; text-transform:uppercase; letter-spacing:.06em;}
+.sr-col.support h6{color:var(--green);}
+.sr-col.resistance h6{color:var(--red);}
+.sr-zone{border:1px solid var(--border); border-radius:10px; padding:10px 14px; margin-bottom:8px; font-size:14px;}
+.sr-col.support .sr-zone{border-left:3px solid var(--green); background:var(--green-bg);}
+.sr-col.resistance .sr-zone{border-left:3px solid var(--red); background:var(--red-bg);}
+.sr-zone-range{font-weight:700; font-size:16px; color:var(--text);}
+.sr-zone-meta{display:flex; justify-content:space-between; gap:8px; color:var(--text-muted); font-size:13.5px; margin-top:3px;}
+.sr-zone-score{font-weight:700;}
+.sr-empty{color:var(--text-faint); font-size:14px; padding:4px 0;}
+.sr-flags{display:flex; gap:8px; flex-wrap:wrap; margin-top:14px;}
+.fib-table-wrap{overflow-x:auto;}
+.fib-table{width:100%; border-collapse:collapse; font-size:14.5px;}
+.fib-table th{text-align:left; padding:9px 10px; font-size:12.5px; text-transform:uppercase; letter-spacing:.05em; color:var(--text-muted); border-bottom:1px solid var(--border); white-space:nowrap; font-weight:600;}
+.fib-table td{padding:10px; border-bottom:1px solid var(--border); color:var(--text); white-space:nowrap;}
+.fib-table tbody tr:last-child td{border-bottom:none;}
 
-/* ---------- Moving averages grid ---------- */
-.ma-grid{display:flex; flex-wrap:wrap; gap:10px; padding:14px 18px; border-top:1px solid var(--border);}
-.ma-stat{flex:1 1 150px; background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:9px 11px;}
-.ma-stat .ma-label{font-size:10.5px; text-transform:uppercase; letter-spacing:.04em; color:var(--text-muted); margin-bottom:3px;}
-.ma-stat .ma-val{font-size:14px; font-weight:800; color:var(--text);}
-.vol-badge{display:inline-flex; align-items:center; gap:4px; font-size:11.5px; font-weight:700; padding:2px 9px; border-radius:999px; background:var(--surface); border:1px solid var(--border); color:var(--text-muted); margin-top:4px;}
+/* ===== Charts ===== */
+.chart-head{display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:6px 16px; margin-bottom:8px;}
+.chart-head .sec-title{margin:0;}
+.chart-sub{font-size:13px; color:var(--text-faint);}
+.chart-box{width:100%;}
+.empty-state{padding:48px 20px; text-align:center; color:var(--text-faint); font-size:15px;}
 
-/* ---------- Tabs (mobile) / all-visible (desktop) ---------- */
-.tab-nav{display:none; gap:4px; padding:12px 18px 0; overflow-x:auto; border-bottom:1px solid var(--border);}
-.tab-nav button{white-space:nowrap; border:none; background:transparent; color:var(--text-muted); font-size:12.5px; font-weight:700; padding:8px 12px; border-radius:8px 8px 0 0; cursor:pointer;}
-.tab-nav button.active{color:var(--accent-2); background:var(--surface-2); border-bottom:2px solid var(--accent-2);}
+/* ===== Tabs: all sections visible on desktop, tabbed on phones ===== */
+.tab-panel{display:flex; flex-direction:column; gap:16px;}
+.tab-panel:empty{display:none;}
+.tab-nav{display:none; gap:6px; overflow-x:auto; border-bottom:1px solid var(--border);}
+.tab-nav button{white-space:nowrap; border:none; background:transparent; color:var(--text-muted); font-size:15px; font-weight:700; padding:10px 14px; cursor:pointer; border-bottom:2px solid transparent;}
+.tab-nav button.active{color:var(--accent); border-bottom-color:var(--accent);}
+
+@media(min-width:1181px){
+  .dual{display:grid; grid-template-columns:1fr 1fr; align-items:start;}
+}
+@media(min-width:641px) and (max-width:1180px){
+  .sr-summary{grid-template-columns:repeat(4,minmax(0,1fr));}
+}
+@media(max-width:1180px){
+  .ind-grid{grid-template-columns:repeat(2,minmax(0,1fr));}
+  .overview{grid-template-columns:1fr 1fr;}
+  .ov-side{grid-column:1 / -1; flex-direction:row; flex-wrap:wrap; justify-content:space-between; align-items:center; text-align:left;}
+}
 @media(max-width:640px){
+  h1.report-title{font-size:26px;}
   .tab-nav{display:flex;}
   .tab-panel{display:none;}
-  .tab-panel.active{display:block;}
-  .tech-col{border-right:none; border-bottom:1px solid var(--border);} .tech-col:last-child{border-bottom:none;} .close-block{text-align:left;}
+  .tab-panel.active{display:flex;}
+  .dual{display:contents;}
+  .ind-grid{grid-template-columns:minmax(0,1fr);}
+  .ind-card{min-height:0;}
+  .overview{grid-template-columns:1fr; gap:16px;}
+  .ov-price .sp-val{font-size:32px;}
+  .sr-cols{grid-template-columns:1fr;}
+  .card, .sr-section{padding:18px;}
+  .verdict-why-body{right:auto; left:0;}
 }
 @media print{
   .no-print{display:none!important;}
@@ -1960,8 +1974,11 @@ main.container{padding-top:24px; padding-bottom:60px;}
 
 <aside id="sidebar" class="no-print">
   <div class="sb-brand">
-    <div class="sb-title">NEPSE MARKET INTELLIGENCE</div>
-    <div class="sb-sub">Integrated Market Research Dashboard</div>
+    <div class="sb-logo" aria-hidden="true">NMI</div>
+    <div>
+      <div class="sb-title">NEPSE MARKET INTELLIGENCE</div>
+      <div class="sb-sub">Integrated Market Research Dashboard</div>
+    </div>
   </div>
   <div class="sb-group">
     <div class="sb-group-label">Main Dashboard</div>
@@ -1985,7 +2002,6 @@ main.container{padding-top:24px; padding-bottom:60px;}
   <header class="report-header">
     <div class="container hdr-row">
       <div>
-        <div class="eyebrow">NEPSE MARKET INTELLIGENCE</div>
         <h1 class="report-title">Technical Analysis</h1>
         <div class="report-sub" id="metaLine"></div>
       </div>
@@ -2000,9 +2016,8 @@ main.container{padding-top:24px; padding-bottom:60px;}
       <div id="warnBox"></div>
 
       <section id="lookup">
-        <div class="search-label">Instrument Lookup</div>
         <div class="search-box">
-          <input type="text" id="searchInput" class="search-input" placeholder="Enter a stock symbol or sector name (leave blank for NEPSE)&hellip;" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="acDropdown">
+          <input type="text" id="searchInput" class="search-input" placeholder="Search stock or sector (blank = NEPSE)&hellip;" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="acDropdown">
           <div class="ac-dropdown" id="acDropdown" role="listbox" hidden></div>
         </div>
       </section>
@@ -2055,8 +2070,8 @@ function initNav(){
 function themeColors(){
   const dark = currentTheme() === 'dark';
   return dark
-    ? {bg:'#111A2B', grid:'#22304A80', muted:'#93A1B8', text:'#E7ECF3', accent:'#5B9BD5', green:'#3DDC84', red:'#FF6B6B'}
-    : {bg:'#FFFFFF', grid:'#E2E8F080', muted:'#667085', text:'#16324F', accent:'#2C5580', green:'#198754', red:'#C0392B'};
+    ? {bg:'#101C32', grid:'#1E2D48', muted:'#A3B1C6', text:'#F1F5FB', accent:'#6EA8E8', green:'#2DD4A8', red:'#F4635F'}
+    : {bg:'#FFFFFF', grid:'#DDE3EC', muted:'#566480', text:'#0F2340', accent:'#2C5580', green:'#12896F', red:'#C93C37'};
 }
 const PLOTLY_CONFIG = {responsive:true, displaylogo:false, displayModeBar:false, scrollZoom:false, doubleClick:false, showAxisDragHandles:false, showAxisRangeEntryBoxes:false};
 /* Mobile breakpoint matches the .tech-col / .close-block CSS rule
@@ -2072,9 +2087,9 @@ function xNTicks(){
 function baseLayout(extra){
   const t = themeColors();
   return Object.assign({
-    margin:{l:50,r:16,t:10,b:36},
+    margin:{l:56,r:16,t:10,b:36},
     paper_bgcolor:'transparent', plot_bgcolor:'transparent',
-    font:{color:t.muted, size:12}, showlegend:false,
+    font:{color:t.muted, size:13}, showlegend:false,
     dragmode:false,
     xaxis:{gridcolor:t.grid, color:t.muted, zeroline:false, fixedrange:true},
     yaxis:{gridcolor:t.grid, color:t.muted, zeroline:false, fixedrange:true},
@@ -2140,10 +2155,10 @@ function drawMacdChart(divId, dates, macdValues, signalValues, histValues){
   const signalTrace = {x:dates, y:signalValues, mode:'lines', type:'scatter', name:'Signal', line:{color:t.muted, width:1.6, dash:'dash'}, hovertemplate:'%{x}<br>Signal: %{y:.2f}<extra></extra>', connectgaps:false};
   const zeroLine = {x:[dates[0], dates[dates.length-1]], y:[0,0], mode:'lines', type:'scatter', line:{color:t.muted, width:1}, hoverinfo:'skip', showlegend:false};
   Plotly.newPlot(divId, [histTrace, zeroLine, macdTrace, signalTrace], baseLayout({
-    margin:{l:50,r:16,t:30,b:36},
+    margin:{l:56,r:16,t:34,b:36},
     xaxis:{type:'category', gridcolor:t.grid, color:t.muted, tickangle:-45, automargin:true, nticks:xNTicks(), fixedrange:true},
     yaxis:{gridcolor:t.grid, color:t.muted, fixedrange:true},
-    showlegend:true, legend:{orientation:'h', y:1.2, font:{size:10,color:t.muted}},
+    showlegend:true, legend:{orientation:'h', y:1.2, font:{size:13,color:t.muted}},
     barmode:'relative',
   }), PLOTLY_CONFIG);
 }
@@ -2201,7 +2216,6 @@ function srSectionHtml(sr){
         <div class="sr-col resistance"><h6>Resistance Zones</h6>${resistanceHtml}</div>
       </div>
       ${flags.length ? `<div class="sr-flags">${flags.join('')}</div>` : ''}
-      <div class="tech-disclaimer" style="padding-left:0; padding-right:0;">Zones &amp; strength scores are a relative technical read (touch count, reaction, recency, volume, proximity) &mdash; not a probability or trading recommendation.</div>
     </div>`;
 }
 
@@ -2245,7 +2259,6 @@ function fibSectionHtml(fib){
         </table>
       </div>
       ${ohlcFlag}
-      <div class="tech-disclaimer" style="padding-left:0; padding-right:0;">Fibonacci levels are derived from the selected swing high/low and are a technical reference only &mdash; confluence with an S/R zone is an observation, not a guarantee of a price reaction, and this is not a trading recommendation.</div>
     </div>`;
 }
 
@@ -2261,7 +2274,7 @@ function rsiGaugeSvg(rsi){
   const angleFor = (v) => 180 - (Math.max(0,Math.min(100,v))/100)*180;
   const segments = [
     {a0:180, a1:126, color:'var(--green)'},   // 0-30 oversold
-    {a0:126, a1:54,  color:'var(--accent)'},  // 30-70 neutral
+    {a0:126, a1:54,  color:'var(--neutral)'}, // 30-70 neutral
     {a0:54,  a1:0,   color:'var(--red)'},     // 70-100 overbought
   ];
   const arcs = segments.map(s => `<path d="${arcPath(s.a0,s.a1)}" stroke="${s.color}" stroke-width="9" fill="none" stroke-linecap="round" opacity="0.9"/>`).join('');
@@ -2271,7 +2284,7 @@ function rsiGaugeSvg(rsi){
     const p = toXY(angleFor(rsi));
     needle = `<line x1="${cx}" y1="${cy}" x2="${p.x.toFixed(2)}" y2="${p.y.toFixed(2)}" stroke="var(--text)" stroke-width="2.5" stroke-linecap="round"/><circle cx="${cx}" cy="${cy}" r="3.5" fill="var(--text)"/>`;
   }
-  return `<svg viewBox="0 0 120 68" width="120" height="68" class="rsi-gauge">${arcs}${needle}</svg>
+  return `<svg viewBox="0 0 120 68" width="176" height="100" class="rsi-gauge">${arcs}${needle}</svg>
     <div class="rsi-gauge-num">${numText}</div>`;
 }
 
@@ -2282,10 +2295,11 @@ function zoneDotColor(rsi){
   return 'var(--accent)';
 }
 
-/* ---------------- Summary strip ---------------- */
-function summaryStripHtml(inst){
+/* ---------------- Instrument overview ---------------- */
+function overviewHtml(inst){
   const L = inst.latest;
   const na = '<span class="na">N/A</span>';
+  const kindLabel = inst.kind === 'index' ? 'Index' : (inst.kind === 'sector' ? 'Sector' : 'Stock');
   const chAbs = L.day_change_abs, chPct = L.day_change_pct;
   const tone = (chAbs===null||chAbs===undefined) ? 'flat' : (chAbs>0?'pos':(chAbs<0?'neg':'flat'));
   const tri = tone==='pos' ? '<span class="tri">&#9650;</span>' : (tone==='neg' ? '<span class="tri">&#9660;</span>' : '');
@@ -2305,14 +2319,23 @@ function summaryStripHtml(inst){
     : `<span class="verdict-badge tone-neutral">Insufficient Data</span>`;
 
   return `
-    <div class="summary-strip">
-      <div class="summary-price">
-        <span class="sp-val">${fmtNum(L.close)}</span>
-        <span class="summary-change ${tone}">${changeHtml}</span>
+    <section class="card overview">
+      <div class="ov-id">
+        <div class="ov-name"><h2>${escapeHtml(inst.label)}</h2><span class="kind-badge">${kindLabel}</span></div>
+        ${inst.sector ? `<div class="ov-sub">${escapeHtml(inst.sector)}</div>` : ''}
+        <div class="ov-sub">${inst.history_days} session${inst.history_days===1?'':'s'} on file</div>
       </div>
-      ${periods.length ? `<div class="summary-periods">${periods.map(p=>`<span>${p}</span>`).join('')}</div>` : ''}
-      <div class="summary-verdict">${verdictHtml}</div>
-    </div>`;
+      <div class="ov-price">
+        <div class="sp-val">${fmtNum(L.close)}</div>
+        <div class="summary-change ${tone}">${changeHtml}</div>
+        <div class="ov-sub">As of ${escapeHtml(inst.as_of || '\u2014')}</div>
+      </div>
+      <div class="ov-side">
+        <div class="lbl">Technical Direction</div>
+        <div class="summary-verdict">${verdictHtml}</div>
+        ${periods.length ? `<div class="summary-periods">${periods.map(p=>`<span>${p}</span>`).join('')}</div>` : ''}
+      </div>
+    </section>`;
 }
 
 /* ---------------- Price range bar (period low -- marker -- period high) ---------------- */
@@ -2338,24 +2361,28 @@ function maSectionHtml(inst){
     <div class="ma-stat">
       <div class="ma-label">${label}</div>
       <div class="ma-val">${val===null||val===undefined?na:fmtNum(val)}</div>
-      ${status ? `<span class="tech-badge tone-${status==='Above'?'pos':(status==='Below'?'neg':'neutral')}" style="margin-top:4px;">${escapeHtml(status)}</span>` : ''}
+      ${status ? `<span class="tech-badge tone-${status==='Above'?'pos':(status==='Below'?'neg':'neutral')}" style="margin-top:8px;">${escapeHtml(status)}</span>` : ''}
     </div>`;
   const crossFlags = [];
   if(L.golden_cross) crossFlags.push('<span class="tech-badge tone-pos">Golden Cross</span>');
   if(L.death_cross) crossFlags.push('<span class="tech-badge tone-neg">Death Cross</span>');
-  const volBadge = (L.volume_relative!==null && L.volume_relative!==undefined)
-    ? `<span class="vol-badge">${fmtNum(L.volume_relative,2)}x avg volume</span>` : '';
+  const volStat = (L.volume_relative!==null && L.volume_relative!==undefined)
+    ? `<div class="ma-stat"><div class="ma-label">Volume</div><div class="ma-val">${fmtNum(L.volume_relative,2)}x</div><div class="ov-sub" style="margin-top:4px;">vs average volume</div></div>` : '';
   return `
-    <div class="ma-grid">
-      ${maStat('SMA 20', L.sma_20, L.price_vs_sma_20)}
-      ${maStat('SMA 50', L.sma_50, L.price_vs_sma_50)}
-      ${maStat('SMA 200', L.sma_200, L.price_vs_sma_200)}
-      <div class="ma-stat">
-        <div class="ma-label">Period Range</div>
-        ${rangeBarHtml(L)}
+    <section class="card">
+      <h4 class="sec-title">Moving Averages &amp; Volume</h4>
+      <div class="ma-grid">
+        ${maStat('SMA 20', L.sma_20, L.price_vs_sma_20)}
+        ${maStat('SMA 50', L.sma_50, L.price_vs_sma_50)}
+        ${maStat('SMA 200', L.sma_200, L.price_vs_sma_200)}
+        <div class="ma-stat">
+          <div class="ma-label">Period Range</div>
+          ${rangeBarHtml(L)}
+        </div>
+        ${volStat}
       </div>
-    </div>
-    ${(crossFlags.length || volBadge) ? `<div class="sr-flags" style="padding:0 18px 14px;">${crossFlags.join('')}${volBadge}</div>` : ''}`;
+      ${crossFlags.length ? `<div class="ma-flags">${crossFlags.join('')}</div>` : ''}
+    </section>`;
 }
 
 /* ---------------- Tabs (mobile accordion / desktop all-visible) ---------------- */
@@ -2376,25 +2403,15 @@ function panelHtml(inst){
   const badge = (label) => label ? `<span class="tech-badge tone-${techBadgeTone(label)}">${escapeHtml(label)}</span>` : na;
   const num = (v, d) => (v===null||v===undefined) ? na : `<b>${fmtNum(v, d===undefined?2:d)}</b>`;
   const L = inst.latest;
-  const kindLabel = inst.kind === 'index' ? 'Index' : (inst.kind === 'sector' ? 'Sector' : 'Stock');
   const insufficientNote = (L.rsi_14===null && L.macd===null)
     ? `Insufficient historical data for ${escapeHtml(inst.label)} RSI/MACD yet (need ${inst.history_days} session${inst.history_days===1?'':'s'} on file so far).`
     : '';
   const histClass = (L.macd_histogram===null||L.macd_histogram===undefined) ? '' : (L.macd_histogram>=0?'tone-pos':'tone-neg');
 
   return `
-    <div class="card">
-      <div class="section-head"><span class="sh-icon"></span><h4>Instrument Overview</h4></div>
-      <div class="panel-head">
-        <div>
-          <span class="kind-badge">${kindLabel}</span>
-          <h2 style="display:inline;">${escapeHtml(inst.label)}</h2>
-          ${inst.sector ? `<div class="sub">${escapeHtml(inst.sector)}</div>` : ''}
-          <div class="sub">As of ${escapeHtml(inst.as_of || '\u2014')} &middot; ${inst.history_days} session${inst.history_days===1?'':'s'} on file</div>
-        </div>
-      </div>
-
-      ${summaryStripHtml(inst)}
+    <div class="stack">
+      ${overviewHtml(inst)}
+      ${insufficientNote ? `<div class="note">${insufficientNote}</div>` : ''}
 
       <div class="tab-nav">
         <button class="active" data-tab="tabOverview">Overview</button>
@@ -2404,64 +2421,59 @@ function panelHtml(inst){
       </div>
 
       <div id="tabOverview" class="tab-panel active">
-        <div class="section-head"><span class="sh-icon"></span><h4>Technical Overview</h4></div>
-        <div class="tech-card">
-          <div class="tech-col">
-            <h5>RSI (14)</h5>
-            <div class="rsi-gauge-wrap">
-              ${rsiGaugeSvg(L.rsi_14)}
-            </div>
-            <div class="tech-row"><span><span class="zone-dot" style="background:${zoneDotColor(L.rsi_14)};"></span>RSI Status</span>${badge(L.rsi_status)}</div>
-          </div>
-          <div class="tech-col">
-            <h5>MACD (12, 26, 9)</h5>
-            <div class="tech-row"><span>MACD</span>${num(L.macd)}</div>
-            <div class="tech-row"><span>Signal</span>${num(L.macd_signal)}</div>
-            <div class="tech-row"><span>Histogram</span>${(L.macd_histogram===null||L.macd_histogram===undefined)?na:`<b style="color:${histClass==='tone-pos'?'var(--green)':'var(--red)'};">${fmtNum(L.macd_histogram,2)}</b>`}</div>
-          </div>
-          <div class="tech-col">
-            <h5>Momentum</h5>
-            <div class="tech-row"><span>Momentum</span>${badge(L.macd_momentum)}</div>
-            <div class="tech-row"><span>Crossover</span>${L.macd_crossover ? `<span class="tech-badge tone-${L.macd_crossover==='No Crossover'?'neutral':techBadgeTone(L.macd_crossover)}">${escapeHtml(L.macd_crossover)}</span>` : na}</div>
-            ${L.technical_state ? `<div class="tech-row"><span>Technical State</span>${badge(L.technical_state)}</div>` : ''}
-          </div>
-          <div class="tech-col">
-            <h5>Fibonacci <span style="text-transform:none; font-weight:400;">${L.trend_direction==='Upward'?'&#8599;':(L.trend_direction==='Downward'?'&#8600;':'')}</span></h5>
-            <div class="tech-row"><span>Trend</span>${L.trend_direction ? badge(L.trend_direction) : na}</div>
-            <div class="tech-row"><span>Nearest Level</span>${L.nearest_fib_pct ? `<b>${escapeHtml(L.nearest_fib_pct)}</b> (${num(L.nearest_fib_price)})` : na}</div>
-            <div class="tech-row"><span>Distance</span>${L.nearest_fib_distance_pct!==null&&L.nearest_fib_distance_pct!==undefined?fmtNum(L.nearest_fib_distance_pct,2)+'%':na}</div>
+        <div>
+          <h3 class="sec-title">Technical Indicators</h3>
+          <div class="ind-grid">
+            <section class="card ind-card">
+              <h5>RSI (14)</h5>
+              <div class="rsi-gauge-wrap">${rsiGaugeSvg(L.rsi_14)}</div>
+              <div class="tech-row"><span>Status</span>${badge(L.rsi_status)}</div>
+            </section>
+            <section class="card ind-card">
+              <h5>MACD (12, 26, 9)</h5>
+              <div class="tech-row"><span>MACD</span>${num(L.macd)}</div>
+              <div class="tech-row"><span>Signal</span>${num(L.macd_signal)}</div>
+              <div class="tech-row"><span>Histogram</span>${(L.macd_histogram===null||L.macd_histogram===undefined)?na:`<b style="color:${histClass==='tone-pos'?'var(--green)':'var(--red)'};">${fmtNum(L.macd_histogram,2)}</b>`}</div>
+            </section>
+            <section class="card ind-card">
+              <h5>Momentum</h5>
+              <div class="tech-row"><span>Momentum</span>${badge(L.macd_momentum)}</div>
+              <div class="tech-row"><span>Crossover</span>${L.macd_crossover ? `<span class="tech-badge tone-${L.macd_crossover==='No Crossover'?'neutral':techBadgeTone(L.macd_crossover)}">${escapeHtml(L.macd_crossover)}</span>` : na}</div>
+              ${L.technical_state ? `<div class="tech-row"><span>State</span>${badge(L.technical_state)}</div>` : ''}
+            </section>
+            <section class="card ind-card">
+              <h5>Fibonacci ${L.trend_direction==='Upward'?'&#8599;':(L.trend_direction==='Downward'?'&#8600;':'')}</h5>
+              <div class="tech-row"><span>Trend</span>${L.trend_direction ? badge(L.trend_direction) : na}</div>
+              <div class="tech-row"><span>Nearest Level</span>${L.nearest_fib_pct ? `<b>${escapeHtml(L.nearest_fib_pct)}</b>` : na}</div>
+              <div class="tech-row"><span>Level Price</span>${L.nearest_fib_pct ? num(L.nearest_fib_price) : na}</div>
+              <div class="tech-row"><span>Distance</span>${L.nearest_fib_distance_pct!==null&&L.nearest_fib_distance_pct!==undefined?`<b>${fmtNum(L.nearest_fib_distance_pct,2)}%</b>`:na}</div>
+            </section>
           </div>
         </div>
-        <div class="tech-disclaimer">Descriptive technical classification only &mdash; not a trading recommendation.${insufficientNote?' '+insufficientNote:''}</div>
-        <div class="section-head"><span class="sh-icon" style="background:var(--accent-2);"></span><h4>Moving Averages &amp; Volume</h4></div>
         ${maSectionHtml(inst)}
       </div>
 
-      <div id="tabSR" class="tab-panel">
-        ${srSectionHtml(inst.support_resistance)}
-      </div>
-
-      <div id="tabFib" class="tab-panel">
-        ${fibSectionHtml(inst.fibonacci)}
+      <div class="dual">
+        <div id="tabSR" class="tab-panel">${srSectionHtml(inst.support_resistance)}</div>
+        <div id="tabFib" class="tab-panel">${fibSectionHtml(inst.fibonacci)}</div>
       </div>
 
       <div id="tabCharts" class="tab-panel">
-        <div class="chart-section">
-          <div class="section-head" style="padding:0 0 4px;"><h4 style="text-transform:none; letter-spacing:0;">Price</h4></div>
-          <p>Closing price, ${inst.history_days} session${inst.history_days===1?'':'s'} on file.</p>
-          <div id="priceChart" class="chart-box" style="height:200px;"></div>
-        </div>
-        <div class="chart-section" style="border-top:1px solid var(--border);">
-          <div class="section-head" style="padding:0 0 4px;"><h4 style="text-transform:none; letter-spacing:0;">RSI (14)</h4></div>
-          <p>70 = overbought, 30 = oversold, 50 = midline.</p>
-          <div id="rsiChart" class="chart-box" style="height:200px;"></div>
-        </div>
-        <div class="chart-section" style="border-top:1px solid var(--border);">
-          <div class="section-head" style="padding:0 0 4px;"><h4 style="text-transform:none; letter-spacing:0;">MACD (12, 26, 9)</h4></div>
-          <p>MACD line, signal line and histogram vs. the zero line.</p>
-          <div id="macdChart" class="chart-box" style="height:200px;"></div>
-        </div>
+        <section class="card">
+          <div class="chart-head"><h4 class="sec-title">Price</h4><span class="chart-sub">Shaded bands: support (green) and resistance (red)</span></div>
+          <div id="priceChart" class="chart-box" style="height:280px;"></div>
+        </section>
+        <section class="card">
+          <div class="chart-head"><h4 class="sec-title">RSI (14)</h4><span class="chart-sub">Overbought 70 &middot; Midline 50 &middot; Oversold 30</span></div>
+          <div id="rsiChart" class="chart-box" style="height:240px;"></div>
+        </section>
+        <section class="card">
+          <div class="chart-head"><h4 class="sec-title">MACD (12, 26, 9)</h4></div>
+          <div id="macdChart" class="chart-box" style="height:260px;"></div>
+        </section>
       </div>
+
+      <div class="foot-note">Descriptive technical classification only &mdash; not a trading recommendation. Support/resistance strength scores (touches, reaction, recency, volume, proximity) and Fibonacci levels are relative technical references, not probabilities.</div>
     </div>`;
 }
 
@@ -2575,7 +2587,12 @@ function initSearch(){
 /* ---------------- boot ---------------- */
 initTheme();
 initNav();
-document.getElementById('metaLine').textContent = 'Generated ' + DATA.meta.generated_at;
+(function(){
+  const base = DATA.default_key ? DATA.instruments[DATA.default_key] : null;
+  const tradingDate = base && base.as_of ? base.as_of : null;
+  document.getElementById('metaLine').textContent =
+    (tradingDate ? 'Trading date ' + tradingDate + ' \u00b7 ' : '') + 'Generated ' + DATA.meta.generated_at;
+})();
 if(DATA.meta.warnings && DATA.meta.warnings.length){
   document.getElementById('warnBox').innerHTML = DATA.meta.warnings.map(w=>`<div class="warn-box">${escapeHtml(w)}</div>`).join('');
 }

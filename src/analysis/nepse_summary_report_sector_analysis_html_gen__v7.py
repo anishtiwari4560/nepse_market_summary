@@ -1756,7 +1756,7 @@ def build_report_payload():
     return payload
 
 HTML_TEMPLATE = """<!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -1767,7 +1767,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 <meta name="author" content="NEPSE Market Report">
 <script>
 /* Apply the shared theme before first paint (same key on all three pages). */
-(function(){try{var t=localStorage.getItem('nepse-theme');document.documentElement.setAttribute('data-theme',t==='dark'?'dark':'light');}catch(e){}})();
+(function(){try{var t=localStorage.getItem('nepse-theme');document.documentElement.setAttribute('data-theme',t==='light'?'light':'dark');}catch(e){document.documentElement.setAttribute('data-theme','dark');}})();
 </script>
 <meta property="og:type" content="website">
 <meta property="og:title" content="NEPSE Market Intelligence | Market Summary">
@@ -1794,11 +1794,11 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   --radius:6px; --nav-h:52px; --side-w:232px;
 }
 [data-theme="dark"]{
-  --bg:#0B1220; --surface:#111A2B; --surface-2:#0F1729; --border:#22304A;
-  --text:#E7ECF3; --text-muted:#93A1B8; --text-faint:#647089;
-  --accent:#5B9BD5; --accent-2:#7FB3E8;
-  --green:#3DDC84; --green-bg:#0F2A1E; --red:#FF6B6B; --red-bg:#2C1414;
-  --shadow:0 1px 2px rgba(0,0,0,.4);
+  --bg:#0A1628; --surface:#101F36; --surface-2:#0D1A2E; --border:#1F3150;
+  --text:#FFFFFF; --text-muted:#A9B6CB; --text-faint:#7F8EA8;
+  --accent:#2DD4BF; --accent-2:#2DD4BF;
+  --green:#2DD4BF; --green-bg:#0E2E32; --red:#F87171; --red-bg:#341A22;
+  --shadow:none;
 }
 *{box-sizing:border-box;}
 html{scroll-padding-top:calc(var(--nav-h) + 12px);}
@@ -2093,6 +2093,27 @@ footer{padding:26px 0 50px; text-align:center; color:var(--text-faint); font-siz
   .card{box-shadow:none; border:1px solid #ccc;}
   a{color:#000; text-decoration:none;}
 }
+
+/* ---------- Unified design system: larger type, flat navy cards ---------- */
+body{font-size:15px;}
+.brand{font-size:16px;}
+.sb-link{font-size:14px; padding:9px 10px;}
+.sb-title{font-size:11.5px;}
+h1.report-title{font-size:26px;}
+.view-head h2{font-size:21px;}
+.card-title{font-size:15px;}
+.card-title .muted, .link-more{font-size:13px;}
+.header-meta{font-size:13px;}
+.kpi .lbl{font-size:12px;}
+.kpi .val{font-size:28px;}
+#view-overview .kpi .val{font-size:30px;}
+.kpi .note, .snap-sub{font-size:12.5px;}
+.snap-row, .rank-list li, .obs-list li{font-size:14px;}
+.rank-list .sub{font-size:12.5px;}
+table.data-table{font-size:14px;}
+table.data-table td{padding:9px 12px;}
+.card{border-radius:10px; box-shadow:none;}
+#topnav{box-shadow:none;}
 </style>
 </head>
 <body>
@@ -2109,7 +2130,6 @@ footer{padding:26px 0 50px; text-align:center; color:var(--text-faint); font-siz
 
 <div class="app">
   <aside id="sidebar" class="no-print" aria-label="Report navigation">
-    <div class="sb-brand"><b>NEPSE MARKET INTELLIGENCE</b><span>Integrated Market Research Dashboard</span></div>
     <div class="sb-group-reports">
       <div class="sb-title">Reports</div>
       <ul class="sb-list" id="sbPages">
@@ -2135,13 +2155,12 @@ footer{padding:26px 0 50px; text-align:center; color:var(--text-faint); font-siz
   <main id="main" tabindex="-1">
     <header class="page-head">
       <div>
-        <div class="eyebrow">NEPSE MARKET INTELLIGENCE</div>
         <h1 class="report-title">Market Summary</h1>
         <div class="report-sub" id="hdrSubtitle"></div>
       </div>
       <div class="header-meta">
         <div>Report date: <b id="hdrDate">-</b></div>
-        <div>Prepared by: <b id="hdrPrep">-</b></div>
+        <b id="hdrPrep" hidden>-</b>
         <div>Latest NEPSE session: <b id="hdrSession">-</b></div>
         <div id="hdrStockWrap">Stock-data session: <b id="hdrStockSession">-</b></div>
         <div>Generated (Asia/Kathmandu): <b id="hdrUpdated">-</b></div>
@@ -2364,7 +2383,7 @@ function DataTable(root, opts){
 /* ---------------- chart theme + registry ---------------- */
 const THEME_COLORS = {
   light:{bg:'#FFFFFF', grid:'#E3E6EA', text:'#1F2933', muted:'#5F6B7A', green:'#1E7B4F', red:'#B3382C', accent:'#2B3642'},
-  dark:{bg:'#111A2B', grid:'#22304A', text:'#E7ECF3', muted:'#93A1B8', green:'#3DDC84', red:'#FF6B6B', accent:'#5B9BD5'}
+  dark:{bg:'#101F36', grid:'#1F3150', text:'#FFFFFF', muted:'#A9B6CB', green:'#2DD4BF', red:'#F87171', accent:'#2DD4BF'}
 };
 function currentTheme(){ return document.documentElement.getAttribute('data-theme')||'light'; }
 const chartRegistry = new Map();
@@ -2405,7 +2424,7 @@ function baseLayout(extra){
   return Object.assign({
     margin: mobile ? {l:42,r:10,t:10,b:36} : {l:55,r:20,t:10,b:40},
     paper_bgcolor:'transparent', plot_bgcolor:'transparent',
-    font:{color:t.muted, size: mobile ? 10 : 12}, showlegend:false,
+    font:{color:t.muted, size: mobile ? 11 : 13}, showlegend:false,
     xaxis:{gridcolor:t.grid, color:t.muted, zeroline:false},
     yaxis:{gridcolor:t.grid, color:t.muted, zeroline:false},
     hoverlabel:{bgcolor:t.bg,bordercolor:t.grid,font:{color:t.text}}
@@ -2469,7 +2488,7 @@ function drawLineChart(divId, dates, values, pct, opts){
 /* ---------------- header / meta ---------------- */
 function renderHeader(){
   document.title = 'NEPSE Market Intelligence | Market Summary - ' + DATA.meta.report_date;
-  document.getElementById('hdrSubtitle').textContent = DATA.meta.report_date_long;
+  document.getElementById('hdrSubtitle').textContent = '';
   document.getElementById('hdrDate').textContent = DATA.meta.report_date;
   document.getElementById('hdrPrep').textContent = DATA.meta.prepared_by;
   document.getElementById('hdrSession').textContent = DATA.meta.latest_session;
@@ -2477,7 +2496,7 @@ function renderHeader(){
   if(DATA.meta.session_dates_consistent === false) document.getElementById('hdrStockWrap').classList.add('warn');
   document.getElementById('hdrUpdated').textContent = DATA.meta.generated_at;
   document.getElementById('footerText').innerHTML =
-    `NEPSE Market Intelligence &middot; Market Summary &middot; Prepared by ${escapeHtml(DATA.meta.prepared_by)} &middot; Report date: ${escapeHtml(DATA.meta.report_date)} &middot; Generated ${escapeHtml(DATA.meta.generated_at)}`;
+    `NEPSE Market Intelligence &middot; Prepared by ${escapeHtml(DATA.meta.prepared_by)}`;
 }
 
 /* ---------------- KPI cards ---------------- */
@@ -3126,7 +3145,7 @@ function renderStockRanking(){
 /* ---------------- theme ---------------- */
 function initTheme(){
   const saved = localStorage.getItem('nepse-theme');
-  document.documentElement.setAttribute('data-theme', saved === 'dark' ? 'dark' : 'light');
+  document.documentElement.setAttribute('data-theme', saved === 'light' ? 'light' : 'dark');
   document.getElementById('themeToggle').addEventListener('click', ()=>{
     const cur = document.documentElement.getAttribute('data-theme')==='dark' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', cur);
