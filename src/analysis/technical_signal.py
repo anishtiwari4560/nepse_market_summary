@@ -1,6 +1,6 @@
 """
 NEPSE Technical Signal
-Generates: reports/technical_signal.html
+Generates: reports/show/tech_signal.html
 
 A single, UNIFIED technical-analysis lookup page -- not split into
 report sections. One search box lets you enter a stock symbol or a
@@ -10,10 +10,13 @@ panel updates in place to show that instrument's RSI(14) and
 MACD(12,26,9): current readings, descriptive status/momentum/
 crossover, and the RSI/MACD history charts.
 
-Output: a STATIC filename, reports/technical_signal.html (never
-date-stamped) -- same convention as index.html/broker.html, so the
-"Technical Signal" nav link on every page keeps resolving to the
-latest run instead of going stale. See OUTPUT_HTML below.
+Output: a STATIC filename, reports/show/tech_signal.html (never
+date-stamped, overwritten on every run). It is one of three sibling
+pages in reports/show/ -- index.html (Market Summary), broker.html
+(Broker Analysis) and tech_signal.html (Technical Analysis) -- that
+share one sidebar shell, one theme key ("nepse-theme") and relative
+links, but each stays independently executable (no page reads or
+depends on another). See OUTPUT_HTML below.
 
 Data is read directly from the raw CSVs (independent of the main
 nepse_summary_report_sector_analysis_html_gen__v*.py report
@@ -33,7 +36,7 @@ below for the exact formulas.
 """
 
 from pathlib import Path
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 import json
 import math
 import numpy as np
@@ -60,14 +63,27 @@ MARKET_SUMMARY_CSV = PROJECT_ROOT / "data" / "raw" / "market_summary" / "market_
 SECTOR_CSV = PROJECT_ROOT / "data" / "raw" / "sector_summary" / "sector_data.csv"
 STOCK_CSV = PROJECT_ROOT / "data" / "raw" / "historic_stock_data" / "historic_stock_data.csv"
 
-OUTPUT_DIR = PROJECT_ROOT / "reports"
+OUTPUT_DIR = PROJECT_ROOT / "reports" / "show"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 TODAY = date.today()
 
-# Static filename (not date-stamped) so the nav link on every page
-# (<a href="technical_signal.html">) always resolves to the latest
-# run -- same convention as index.html/broker.html.
-OUTPUT_HTML = OUTPUT_DIR / "technical_signal.html"
+# Static filename (not date-stamped) so the sidebar link on every page
+# (<a href="tech_signal.html">) always resolves to the latest run --
+# same convention as index.html / broker.html. Every execution
+# overwrites the previous file.
+OUTPUT_HTML = OUTPUT_DIR / "tech_signal.html"
+
+
+def nepal_now():
+    """Current time in Nepal (Asia/Kathmandu, UTC+05:45). Falls back to
+    a fixed UTC+5:45 offset if the tz database isn't available (e.g.
+    Windows without the `tzdata` package) -- Nepal has no DST, so the
+    fixed offset is exact."""
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo("Asia/Kathmandu"))
+    except Exception:
+        return datetime.now(timezone(timedelta(hours=5, minutes=45)))
 
 # Minimum look-back (trading sessions) before RSI/MACD are considered
 # reliable enough to show -- below this, the reading stays None/N/A,
@@ -1704,7 +1720,7 @@ def build_payload():
 
     return {
         "meta": {
-            "generated_at": pd.Timestamp.now().strftime("%d %b %Y, %I:%M %p"),
+            "generated_at": nepal_now().strftime("%d %b %Y, %I:%M %p") + " NPT",
             "warnings": warnings,
         },
         "default_key": "NEPSE" if nepse_instrument else None,
@@ -1723,8 +1739,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>NEPSE Technical Signal | Nepal Stock Exchange Live Report</title>
-<meta name="description" content="RSI(14) and MACD(12,26,9) technical signal lookup for NEPSE, any stock, or any sector on the Nepal Stock Exchange.">
+<title>Technical Analysis | NEPSE Market Intelligence</title>
+<meta name="description" content="Technical analysis lookup (RSI, MACD, support/resistance, Fibonacci) for NEPSE, any stock or any sector on the Nepal Stock Exchange.">
 <meta name="robots" content="index, follow">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/plotly.js/2.29.1/plotly.min.js"></script>
 <style>
@@ -1753,20 +1769,26 @@ body{
 a{color:var(--accent-2);}
 .container{max-width:1240px;margin:0 auto;padding:0 20px;}
 
-/* ---------- Top bar / nav (same design as the main report) ---------- */
-#topnav{
-  position:sticky; top:0; z-index:100; background:var(--surface);
-  border-bottom:1px solid var(--border); height:var(--nav-h);
+/* ---------- Common dashboard shell (sidebar) -- same as Broker Analysis ---------- */
+#sidebar{
+  position:fixed; top:0; left:0; bottom:0; width:260px; z-index:200;
+  background:var(--surface); border-right:1px solid var(--border);
+  display:flex; flex-direction:column; overflow-y:auto;
 }
-#topnav .container{display:flex; align-items:center; justify-content:space-between; height:100%; gap:16px;}
-.brand{font-weight:800; font-size:15px; letter-spacing:.02em; white-space:nowrap;}
-.brand span{color:var(--text-muted); font-weight:500;}
-#navlinks{display:flex; gap:2px;}
-#navlinks a{
-  white-space:nowrap; padding:8px 12px; border-radius:8px; font-size:12.5px; font-weight:600;
-  color:var(--text-muted); text-decoration:none; transition:.15s;
+.sb-brand{padding:22px 20px 18px; border-bottom:1px solid var(--border);}
+.sb-title{font-weight:800; font-size:14px; letter-spacing:.06em; color:var(--text); line-height:1.3;}
+.sb-sub{font-size:11.5px; color:var(--text-muted); margin-top:4px;}
+.sb-group{padding:18px 12px 4px;}
+.sb-group-label{font-size:10.5px; font-weight:700; letter-spacing:.09em; color:var(--text-faint); padding:0 10px 8px; text-transform:uppercase;}
+.sb-link{
+  display:flex; align-items:center; gap:10px; padding:9px 10px; margin-bottom:2px;
+  border-radius:8px; border-left:3px solid transparent;
+  font-size:13px; font-weight:600; color:var(--text-muted); text-decoration:none; transition:.15s;
 }
-#navlinks a:hover, #navlinks a.active{background:var(--surface-2); color:var(--accent);}
+.sb-link:hover{background:var(--surface-2); color:var(--accent);}
+.sb-link.active{background:var(--surface-2); color:var(--accent); border-left-color:var(--accent-2);}
+.content{margin-left:260px; min-width:0;}
+.container{max-width:1240px; margin:0 auto; padding:0 20px;}
 .navtools{display:flex; align-items:center; gap:8px;}
 .icon-btn{
   border:1px solid var(--border); background:var(--surface-2); color:var(--text);
@@ -1774,28 +1796,34 @@ a{color:var(--accent-2);}
   cursor:pointer; font-size:15px;
 }
 .icon-btn:hover{border-color:var(--accent-2);}
-#menuToggle{display:none;}
+#mobilebar{display:none;}
+#sbOverlay{display:none;}
 @media(max-width:860px){
-  #navlinks{
-    display:none; position:absolute; top:var(--nav-h); left:0; right:0; background:var(--surface);
-    flex-direction:column; border-bottom:1px solid var(--border); padding:8px; max-height:70vh; overflow-y:auto;
+  #sidebar{transform:translateX(-100%); transition:transform .2s ease; box-shadow:none;}
+  #sidebar.open{transform:translateX(0); box-shadow:var(--shadow);}
+  #sbOverlay.open{display:block; position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:150;}
+  .content{margin-left:0;}
+  #mobilebar{
+    display:flex; align-items:center; gap:12px; position:sticky; top:0; z-index:100;
+    height:var(--nav-h); padding:0 16px; background:var(--surface); border-bottom:1px solid var(--border);
   }
-  #navlinks.open{display:flex;}
-  #menuToggle{display:flex;}
-  .brand span{display:none;}
+  #mobilebar .mb-brand{font-weight:800; font-size:13px; letter-spacing:.05em;}
 }
 
-/* ---------- Header (same design as the main report) ---------- */
+/* ---------- Header ---------- */
 header.report-header{
   background:linear-gradient(180deg,var(--surface) 0%, var(--bg) 100%);
   border-bottom:1px solid var(--border); padding:28px 0 20px;
 }
+.hdr-row{display:flex; align-items:flex-start; justify-content:space-between; gap:16px;}
 .eyebrow{font-size:12px; font-weight:700; letter-spacing:.08em; color:var(--text-muted); text-transform:uppercase;}
 h1.report-title{font-size:30px; margin:4px 0 2px; letter-spacing:-.02em;}
 .report-sub{color:var(--text-muted); font-size:14px; margin-bottom:0;}
 
 /* ---------- Technical Signal page content ---------- */
 main.container{padding-top:24px; padding-bottom:60px;}
+.search-label{font-size:11px; font-weight:700; letter-spacing:.07em; text-transform:uppercase; color:var(--text-muted); margin:0 0 6px;}
+#lookup{scroll-margin-top:16px;}
 .ts-wrap{max-width:1100px; margin:0 auto;}
 .warn-box{background:var(--red-bg); color:var(--red); border-radius:8px; padding:10px 14px; font-size:12.5px; margin-bottom:14px;}
 .search-box{position:relative; margin-bottom:18px;}
@@ -1817,7 +1845,7 @@ main.container{padding-top:24px; padding-bottom:60px;}
 .tech-card{display:flex; flex-wrap:wrap;}
 .tech-col{flex:1 1 220px; padding:14px 18px; border-right:1px solid var(--border);}
 .tech-col:last-child{border-right:none;}
-.tech-col h5{margin:0 0 10px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--text-muted);}
+.tech-col h5{margin:0 0 12px; padding-bottom:8px; border-bottom:1px solid var(--border); font-size:11.5px; font-weight:800; text-transform:uppercase; letter-spacing:.06em; color:var(--text-muted);}
 .tech-row{display:flex; justify-content:space-between; padding:4px 0; font-size:13.5px;}
 .tech-row span:first-child{color:var(--text-muted);}
 .tech-row b{font-size:14.5px; color:var(--text);}
@@ -1846,6 +1874,11 @@ main.container{padding-top:24px; padding-bottom:60px;}
 .sr-zone-range{font-weight:700; color:var(--text);}
 .sr-zone-meta{display:flex; justify-content:space-between; color:var(--text-muted); font-size:11.5px; margin-top:3px;}
 .sr-zone-score{font-weight:700;}
+.sr-col.support .sr-zone{border-left:3px solid var(--green); background:var(--green-bg);}
+.sr-col.resistance .sr-zone{border-left:3px solid var(--red); background:var(--red-bg);}
+.sr-col.support h6::before, .sr-col.resistance h6::before{content:''; display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:6px;}
+.sr-col.support h6::before{background:var(--green);}
+.sr-col.resistance h6::before{background:var(--red);}
 .sr-empty{color:var(--text-faint); font-size:12.5px; padding:4px 0;}
 .sr-flags{display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;}
 .fib-table-wrap{overflow-x:auto; margin-top:4px;}
@@ -1918,47 +1951,66 @@ main.container{padding-top:24px; padding-bottom:60px;}
 @media print{
   .no-print{display:none!important;}
   body{background:#fff; color:#000;}
-  #topnav{position:static;}
+  #sidebar, #mobilebar, #sbOverlay{display:none!important;}
+  .content{margin-left:0;}
 }
 </style>
 </head>
 <body>
 
-<nav id="topnav">
-  <div class="container">
-    <div class="brand">NEPSE MARKET SUMMARY <span>&middot; Daily Intelligence</span></div>
-    <div id="navlinks" class="no-print">
-      <a href="index.html">Summary</a>
-      <a href="broker.html">Broker</a>
-      <a href="tech_signal.html">Technical Signal</a>
-    </div>
-    <div class="navtools no-print">
-      <button class="icon-btn" id="menuToggle" title="Menu">&#9776;</button>
-      <button class="icon-btn" id="themeToggle" title="Toggle theme">&#9789;</button>
-    </div>
+<aside id="sidebar" class="no-print">
+  <div class="sb-brand">
+    <div class="sb-title">NEPSE MARKET INTELLIGENCE</div>
+    <div class="sb-sub">Integrated Market Research Dashboard</div>
   </div>
-</nav>
-
-<header class="report-header">
-  <div class="container">
-    <div class="eyebrow">NEPSE Market Summary</div>
-    <h1 class="report-title">Technical Signal</h1>
-    <div class="report-sub" id="metaLine"></div>
+  <div class="sb-group">
+    <div class="sb-group-label">Main Dashboard</div>
+    <a class="sb-link" href="index.html">Market Summary</a>
+    <a class="sb-link" href="broker.html">Broker Analysis</a>
+    <a class="sb-link active" href="tech_signal.html" aria-current="page">Technical Analysis</a>
   </div>
-</header>
+  <div class="sb-group">
+    <div class="sb-group-label">Technical Analysis</div>
+    <a class="sb-link" href="#lookup">Instrument Lookup</a>
+  </div>
+</aside>
+<div id="sbOverlay" class="no-print"></div>
 
-<main class="container">
-  <div class="ts-wrap">
-    <div id="warnBox"></div>
+<div class="content">
+  <div id="mobilebar" class="no-print">
+    <button class="icon-btn" id="menuToggle" title="Menu" aria-label="Open navigation">&#9776;</button>
+    <span class="mb-brand">NEPSE MARKET INTELLIGENCE</span>
+  </div>
 
-    <div class="search-box">
-      <input type="text" id="searchInput" class="search-input" placeholder="Enter a stock symbol or sector name (leave blank for NEPSE)&hellip;" autocomplete="off">
-      <div class="ac-dropdown" id="acDropdown" hidden></div>
+  <header class="report-header">
+    <div class="container hdr-row">
+      <div>
+        <div class="eyebrow">NEPSE MARKET INTELLIGENCE</div>
+        <h1 class="report-title">Technical Analysis</h1>
+        <div class="report-sub" id="metaLine"></div>
+      </div>
+      <div class="navtools no-print">
+        <button class="icon-btn" id="themeToggle" title="Toggle theme" aria-label="Toggle theme">&#9789;</button>
+      </div>
     </div>
+  </header>
 
-    <div id="panelRoot"></div>
-  </div>
-</main>
+  <main class="container">
+    <div class="ts-wrap">
+      <div id="warnBox"></div>
+
+      <section id="lookup">
+        <div class="search-label">Instrument Lookup</div>
+        <div class="search-box">
+          <input type="text" id="searchInput" class="search-input" placeholder="Enter a stock symbol or sector name (leave blank for NEPSE)&hellip;" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="acDropdown">
+          <div class="ac-dropdown" id="acDropdown" role="listbox" hidden></div>
+        </div>
+      </section>
+
+      <div id="panelRoot"></div>
+    </div>
+  </main>
+</div>
 
 <script type="application/json" id="report-data">__REPORT_DATA_JSON__</script>
 <script>
@@ -1990,8 +2042,13 @@ function initTheme(){
 /* ---------------- mobile nav menu ---------------- */
 function initNav(){
   const menuToggle = document.getElementById('menuToggle');
-  const navlinks = document.getElementById('navlinks');
-  menuToggle.addEventListener('click', ()=>navlinks.classList.toggle('open'));
+  const sidebar = document.getElementById('sidebar');
+  const overlay = document.getElementById('sbOverlay');
+  const close = ()=>{ sidebar.classList.remove('open'); overlay.classList.remove('open'); };
+  menuToggle.addEventListener('click', ()=>{ sidebar.classList.toggle('open'); overlay.classList.toggle('open'); });
+  overlay.addEventListener('click', close);
+  sidebar.querySelectorAll('a').forEach(a=>a.addEventListener('click', close));
+  document.addEventListener('keydown', e=>{ if(e.key==='Escape') close(); });
 }
 
 /* ---------------- theme-aware chart colors (matches the CSS vars above) ---------------- */
@@ -2327,6 +2384,7 @@ function panelHtml(inst){
 
   return `
     <div class="card">
+      <div class="section-head"><span class="sh-icon"></span><h4>Instrument Overview</h4></div>
       <div class="panel-head">
         <div>
           <span class="kind-badge">${kindLabel}</span>
@@ -2475,6 +2533,42 @@ function initSearch(){
       ? matches.map(s=>`<div class="ac-item" data-key="${escapeHtml(s.key)}"><span>${escapeHtml(s.label)}</span>${s.sub?`<span class="ac-sub">${escapeHtml(s.sub)}</span>`:''}</div>`).join('')
       : '<div class="ac-empty">No matching stock or sector</div>';
   });
+  /* Keyboard support: Arrow Up/Down to move through suggestions,
+     Enter to select (empty box + Enter -> NEPSE), Escape to close. */
+  let hiIdx = -1;
+  const acItems = ()=>Array.from(dropdown.querySelectorAll('.ac-item'));
+  function setHi(i){
+    const its = acItems();
+    its.forEach(e=>e.classList.remove('hi'));
+    if(!its.length){ hiIdx = -1; return; }
+    hiIdx = (i + its.length) % its.length;
+    its[hiIdx].classList.add('hi');
+    its[hiIdx].scrollIntoView({block:'nearest'});
+  }
+  input.addEventListener('input', ()=>{ hiIdx = -1; });
+  input.addEventListener('focus', ()=>{ hiIdx = -1; });
+  input.addEventListener('keydown', e=>{
+    if(e.key === 'ArrowDown' || e.key === 'ArrowUp'){
+      e.preventDefault();
+      if(dropdown.hidden){ input.dispatchEvent(new Event('focus')); }
+      setHi(hiIdx + (e.key === 'ArrowDown' ? 1 : -1));
+    } else if(e.key === 'Enter'){
+      e.preventDefault();
+      const q = input.value.trim();
+      const its = acItems();
+      if(hiIdx >= 0 && its[hiIdx]){
+        const s = all.find(x=>x.key===its[hiIdx].getAttribute('data-key'));
+        if(s) selectSuggestion(s);
+      } else if(!q){
+        closeDropdown(); renderPanel(DATA.default_key);
+      } else {
+        const m = matchesFor(q);
+        if(m.length) selectSuggestion(m[0]);
+      }
+    } else if(e.key === 'Escape'){
+      closeDropdown();
+    }
+  });
   input.addEventListener('blur', ()=> setTimeout(closeDropdown, 120));
 }
 
@@ -2505,11 +2599,93 @@ window.addEventListener('resize', ()=>{
 """
 
 
+def validate_output(payload):
+    """Post-generation sanity checks on the written HTML. Hard failures
+    (missing/empty file, unresolved placeholders, invalid JSON payload)
+    raise; softer findings are returned as a list of warning strings.
+    Browser-side behaviour (search, charts, theme, mobile menu) can't be
+    exercised from Python, so those are covered by static checks that the
+    required markup/JS hooks are present, plus `node --check` on the
+    page script when Node.js is installed."""
+    import re
+    import shutil
+    import subprocess
+    import tempfile
+
+    if not OUTPUT_HTML.exists():
+        raise RuntimeError(f"Output file missing: {OUTPUT_HTML}")
+    if OUTPUT_HTML.stat().st_size == 0:
+        raise RuntimeError(f"Output file is empty: {OUTPUT_HTML}")
+
+    html = OUTPUT_HTML.read_text(encoding="utf-8")
+    if "__REPORT_DATA_JSON__" in html or "__REPORT_JS__" in html:
+        raise RuntimeError("Unresolved template placeholder left in the output HTML.")
+
+    problems = []
+
+    # JSON payload must parse back cleanly
+    m = re.search(r'<script type="application/json" id="report-data">(.*?)</script>', html, re.S)
+    if not m:
+        raise RuntimeError("Embedded JSON payload <script> block not found.")
+    try:
+        parsed = json.loads(m.group(1))
+    except ValueError as exc:
+        raise RuntimeError(f"Embedded JSON payload is invalid: {exc}")
+    if parsed.get("default_key") != payload.get("default_key"):
+        problems.append("default_key in the written HTML differs from the built payload.")
+    if payload.get("default_key") != "NEPSE":
+        problems.append("NEPSE is not available as the default instrument (check market_summary.csv).")
+
+    # Navigation links + active page
+    for href in ("index.html", "broker.html", "tech_signal.html"):
+        if f'href="{href}"' not in html:
+            problems.append(f"Sidebar link to {href} not found.")
+    if not re.search(r'class="sb-link active" href="tech_signal.html"', html):
+        problems.append("Technical Analysis is not marked as the active sidebar page.")
+
+    # Shared theme key and required JS hooks
+    if "nepse-theme" not in html:
+        problems.append("Shared theme key 'nepse-theme' not found.")
+    for hook in ("searchInput", "acDropdown", "panelRoot", "themeToggle", "menuToggle", "sidebar", "sbOverlay",
+                 "priceChart", "rsiChart", "macdChart"):
+        if f'id="{hook}"' not in html and f"'{hook}'" not in html:
+            problems.append(f"Expected element/hook '{hook}' not found.")
+
+    # Per-instrument integrity: parallel series must line up
+    for key, inst in payload["instruments"].items():
+        n = len(inst["dates"])
+        for series in ("close", "rsi_14", "macd", "macd_signal", "macd_histogram"):
+            if len(inst[series]) != n:
+                problems.append(f"{key}: '{series}' length {len(inst[series])} != dates length {n}.")
+                break
+
+    # JS syntax check (only when Node.js is available)
+    node = shutil.which("node")
+    if node:
+        js_blocks = re.findall(r"<script>(.*?)</script>", html, re.S)
+        if js_blocks:
+            with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as tmp:
+                tmp.write(js_blocks[-1])
+                tmp_path = tmp.name
+            try:
+                res = subprocess.run([node, "--check", tmp_path], capture_output=True, text=True, timeout=30)
+                if res.returncode != 0:
+                    problems.append("JavaScript syntax check failed: " + res.stderr.strip().splitlines()[-1])
+            except Exception as exc:  # pragma: no cover
+                problems.append(f"Could not run JavaScript syntax check: {exc}")
+            finally:
+                Path(tmp_path).unlink(missing_ok=True)
+
+    return problems
+
+
 def generate_html_report():
     """Build the single-page Technical Signal HTML and write it to
     OUTPUT_HTML."""
     payload = build_payload()
-    payload_json = json.dumps(_sanitize_json(payload), allow_nan=False)
+    # "</" is escaped as "<\/" (a valid JSON escape) so no string inside
+    # the payload can ever terminate the <script type="application/json"> tag.
+    payload_json = json.dumps(_sanitize_json(payload), allow_nan=False).replace("</", "<\\/")
 
     html = HTML_TEMPLATE.replace("__REPORT_DATA_JSON__", payload_json)
     html = html.replace("__REPORT_JS__", REPORT_JS)
@@ -2521,11 +2697,20 @@ def generate_html_report():
 
     n_stocks = sum(1 for k in payload["instruments"] if k.startswith("STOCK:"))
     n_sectors = sum(1 for k in payload["instruments"] if k.startswith("SECTOR:"))
+    problems = validate_output(payload)
+
     print(f"Created: {OUTPUT_HTML.resolve()}")
-    print(f"  NEPSE: {'ok' if payload['default_key'] else 'MISSING'} | Stocks: {n_stocks} | Sectors: {n_sectors}")
+    print(f"  File size: {OUTPUT_HTML.stat().st_size:,} bytes ({OUTPUT_HTML.stat().st_size / 1024:.1f} KB)")
+    print(f"  Instruments: {len(payload['instruments'])} "
+          f"(NEPSE: {'ok' if payload['default_key'] else 'MISSING'} | Stocks: {n_stocks} | Sectors: {n_sectors})")
     if payload["meta"]["warnings"]:
         for w in payload["meta"]["warnings"]:
             print(f"  WARNING: {w}")
+    if problems:
+        for p in problems:
+            print(f"  VALIDATION WARNING: {p}")
+    else:
+        print("  Validation: all checks passed")
 
 
 if __name__ == "__main__":

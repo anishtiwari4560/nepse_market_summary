@@ -1,6 +1,6 @@
 """
-NEPSE Daily Summary Report
-Generates: YYYY-MM-DD-nepse_summary.html
+NEPSE Market Intelligence - Market Summary (landing page)
+Generates: <PROJECT_ROOT>/reports/show/index.html  (overwritten on every run)
 """
 
 from pathlib import Path
@@ -19,11 +19,12 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 CSV_PATH = PROJECT_ROOT / "data" / "raw" / "market_summary" / "market_summary.csv"
 
-OUTPUT_DIR = PROJECT_ROOT / "reports"
+OUTPUT_DIR = PROJECT_ROOT / "reports" / "show"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 TODAY = date.today()
-OUTPUT_HTML = OUTPUT_DIR / f"{TODAY:%Y-%m-%d}-nepse_summary.html"
+# Fixed filename (no date stamp): every run overwrites the landing page.
+OUTPUT_HTML = OUTPUT_DIR / "index.html"
 
 # ============================================================
 # ADDITIONAL SECTOR ANALYSIS
@@ -1689,6 +1690,15 @@ def build_report_payload():
         market_pct_change=_safe_num(latest["NEPSE_Pct Change"]),
         total_market_turnover=_safe_num(total_market_turnover),
     )
+    # The dashboard's Sector Overview view only uses sector-level summary fields.
+    # The per-sector chart, mover tables and leader lines belonged to the removed
+    # "Detailed Sector Analysis" cards, so they are no longer sent to the browser
+    # (extract_sector_details() itself is unchanged).
+    _SECTOR_DETAIL_ONLY_FIELDS = ("chart", "movers", "leader_volume", "leader_turnover")
+    sectors_json = [
+        {k: v for k, v in s.items() if k not in _SECTOR_DETAIL_ONLY_FIELDS}
+        for s in sectors_json
+    ]
     technicals = extract_technicals(latest_day_stock_df, technical_indicators)
     stock_ranking = extract_stock_ranking(latest_day_stock_df, opportunity_scores)
     scanner_stocks = extract_scanner_stocks(
@@ -1746,20 +1756,24 @@ def build_report_payload():
     return payload
 
 HTML_TEMPLATE = """<!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>NEPSE Market Summary Today | Nepal Stock Exchange Live Report</title>
+<title>NEPSE Market Intelligence | Market Summary</title>
 <meta name="description" content="Daily NEPSE market summary with sector analysis, top gainers and losers, NEPSE index performance, technical indicators, and stock opportunity scores for the Nepal Stock Exchange.">
 <meta name="keywords" content="NEPSE, Nepal Stock Exchange, NEPSE index today, NEPSE market summary, Nepal share market, NEPSE sector analysis, NEPSE gainers losers, NEPSE floorsheet, share price Nepal, NEPSE live report, sharesansar, NEPSE today price">
 <meta name="robots" content="index, follow">
 <meta name="author" content="NEPSE Market Report">
+<script>
+/* Apply the shared theme before first paint (same key on all three pages). */
+(function(){try{var t=localStorage.getItem('nepse-theme');document.documentElement.setAttribute('data-theme',t==='dark'?'dark':'light');}catch(e){}})();
+</script>
 <meta property="og:type" content="website">
-<meta property="og:title" content="NEPSE Market Summary Today | Nepal Stock Exchange Live Report">
+<meta property="og:title" content="NEPSE Market Intelligence | Market Summary">
 <meta property="og:description" content="Daily NEPSE market summary with sector analysis, top gainers and losers, NEPSE index performance, and technical indicators for the Nepal Stock Exchange.">
 <meta name="twitter:card" content="summary">
-<meta name="twitter:title" content="NEPSE Market Summary Today | Nepal Stock Exchange Live Report">
+<meta name="twitter:title" content="NEPSE Market Intelligence | Market Summary">
 <meta name="twitter:description" content="Daily NEPSE market summary with sector analysis, top gainers and losers, and technical indicators for the Nepal Stock Exchange.">
 <!-- Google tag (gtag.js) -->
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-DGF6FTHJL6"></script>
@@ -1772,12 +1786,12 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/plotly.js/2.29.1/plotly.min.js"></script>
 <style>
 :root{
-  --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#F8FAFC; --border:#E2E8F0;
-  --text:#16324F; --text-muted:#667085; --text-faint:#98A2B3;
-  --accent:#16324F; --accent-2:#2C5580;
-  --green:#198754; --green-bg:#EAF6EF; --red:#C0392B; --red-bg:#FBEDEA;
-  --shadow:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.08);
-  --radius:10px; --nav-h:60px;
+  --bg:#F4F5F7; --surface:#FFFFFF; --surface-2:#F7F8FA; --border:#E3E6EA;
+  --text:#1F2933; --text-muted:#5F6B7A; --text-faint:#8A94A3;
+  --accent:#2B3642; --accent-2:#35608F;
+  --green:#1E7B4F; --green-bg:#EAF4EE; --red:#B3382C; --red-bg:#FAEDEB;
+  --shadow:0 1px 0 rgba(16,24,40,.04);
+  --radius:6px; --nav-h:52px; --side-w:232px;
 }
 [data-theme="dark"]{
   --bg:#0B1220; --surface:#111A2B; --surface-2:#0F1729; --border:#22304A;
@@ -1787,11 +1801,11 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   --shadow:0 1px 2px rgba(0,0,0,.4);
 }
 *{box-sizing:border-box;}
-html{scroll-behavior:smooth;scroll-padding-top:calc(var(--nav-h) + 12px);}
+html{scroll-padding-top:calc(var(--nav-h) + 12px);}
 body{
   margin:0; background:var(--bg); color:var(--text);
   font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
-  font-size:14px; line-height:1.5; -webkit-font-smoothing:antialiased;
+  font-size:14px; line-height:1.5; -webkit-font-smoothing:antialiased; overflow-x:clip;
 }
 a{color:var(--accent-2);}
 .container{max-width:1240px;margin:0 auto;padding:0 20px;}
@@ -1807,12 +1821,6 @@ a{color:var(--accent-2);}
 #topnav .container{display:flex; align-items:center; justify-content:space-between; height:100%; gap:16px;}
 .brand{font-weight:800; font-size:15px; letter-spacing:.02em; white-space:nowrap;}
 .brand span{color:var(--text-muted); font-weight:500;}
-#navlinks{display:flex; gap:2px;}
-#navlinks a{
-  white-space:nowrap; padding:8px 12px; border-radius:8px; font-size:12.5px; font-weight:600;
-  color:var(--text-muted); text-decoration:none; transition:.15s;
-}
-#navlinks a:hover, #navlinks a.active{background:var(--surface-2); color:var(--accent);}
 .navtools{display:flex; align-items:center; gap:8px;}
 .icon-btn{
   border:1px solid var(--border); background:var(--surface-2); color:var(--text);
@@ -1822,55 +1830,101 @@ a{color:var(--accent-2);}
 .icon-btn:hover{border-color:var(--accent-2);}
 #menuToggle{display:none;}
 
-/* ---------- Header ---------- */
-header.report-header{
-  background:linear-gradient(180deg,var(--surface) 0%, var(--bg) 100%);
-  border-bottom:1px solid var(--border); padding:28px 0 20px;
+/* ---------- Application shell ---------- */
+#topnav .container{max-width:1480px; padding:0 16px;}
+.app{display:grid; grid-template-columns:var(--side-w) minmax(0,1fr); max-width:1480px; margin:0 auto; align-items:start;}
+#sidebar{
+  position:sticky; top:var(--nav-h); height:calc(100vh - var(--nav-h)); overflow-y:auto;
+  padding:16px 12px; border-right:1px solid var(--border); background:var(--surface);
 }
-.eyebrow{font-size:12px; font-weight:700; letter-spacing:.08em; color:var(--text-muted); text-transform:uppercase;}
-h1.report-title{font-size:30px; margin:4px 0 2px; letter-spacing:-.02em;}
-.report-sub{color:var(--text-muted); font-size:14px; margin-bottom:14px;}
-.header-meta{display:flex; flex-wrap:wrap; gap:22px; font-size:12.5px; color:var(--text-muted);}
-.header-meta b{color:var(--text); font-weight:700;}
+.sb-title{font-size:10.5px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--text-faint); margin:2px 10px 8px;}
+.sb-list{list-style:none; margin:0 0 16px; padding:0; display:flex; flex-direction:column; gap:2px;}
+.sb-link{
+  display:block; padding:8px 10px; border-radius:var(--radius); font-size:13px; font-weight:600;
+  color:var(--text-muted); text-decoration:none; border-left:3px solid transparent;
+}
+.sb-link:hover{background:var(--surface-2); color:var(--text);}
+.sb-link[aria-current="page"]{background:var(--surface-2); color:var(--text); border-left-color:var(--accent-2);}
+.sb-brand{padding:4px 10px 14px; margin:0 0 12px; border-bottom:1px solid var(--border);}
+.sb-brand b{display:block; font-size:13px; font-weight:800; letter-spacing:.04em; line-height:1.25;}
+.sb-brand span{display:block; font-size:11.5px; color:var(--text-muted); margin-top:3px;}
+.sb-link{display:flex; align-items:center; gap:9px;}
+.sb-link .ico{width:16px; height:16px; flex:0 0 16px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round;}
+.sb-group-reports .sb-link[aria-current="page"]{background:var(--accent-2); color:#fff; border-left-color:var(--accent-2);}
+[data-theme="dark"] .sb-group-reports .sb-link[aria-current="page"]{color:#0B1220;}
+.sb-divider{height:1px; background:var(--border); margin:4px 10px 14px;}
+.sb-note{font-size:10.5px; color:var(--text-faint); margin:0 10px 8px; line-height:1.4;}
+#view-overview .exec-card{border-left:3px solid var(--accent-2);}
+#view-overview .kpi .val{font-size:24px;}
+.header-meta .warn b{color:var(--red);}
+a:focus-visible, button:focus-visible, input:focus-visible, .score-pill:focus-visible{outline:2px solid var(--accent-2); outline-offset:2px;}
+#main{min-width:0; padding:20px 28px 8px;}
+#main:focus{outline:none;}
+#scrim{display:none;}
+.view[hidden]{display:none;}
+.grid > *{min-width:0;}
 
-/* ---------- In-page section subnav (pill card, sticky below topnav) ---------- */
-.subnav{
-  position:sticky; top:var(--nav-h); z-index:90;
-  background:var(--surface); border:1px solid var(--border); border-radius:var(--radius);
-  padding:8px 10px; margin:6px 0 8px;
-  display:flex; flex-wrap:wrap; gap:4px;
-  box-shadow:var(--shadow);
+/* ---------- Page header ---------- */
+.page-head{
+  display:flex; justify-content:space-between; align-items:flex-end; gap:12px 24px; flex-wrap:wrap;
+  padding-bottom:14px; margin-bottom:18px; border-bottom:1px solid var(--border);
 }
-.subnav a{
-  color:var(--text-muted); text-decoration:none; font-size:12.5px; font-weight:600;
-  padding:7px 11px; border-radius:6px; white-space:nowrap;
+.eyebrow{font-size:11px; font-weight:700; letter-spacing:.08em; color:var(--text-muted); text-transform:uppercase;}
+h1.report-title{font-size:21px; margin:2px 0 0; letter-spacing:-.01em; font-weight:700;}
+.report-sub{color:var(--text-muted); font-size:13px; margin-top:2px;}
+.header-meta{display:flex; flex-wrap:wrap; gap:4px 20px; font-size:12px; color:var(--text-muted);}
+.header-meta b{color:var(--text); font-weight:600;}
+
+/* ---------- Shared small components ---------- */
+.mt{margin-top:14px;}
+.muted{color:var(--text-muted);}
+.card-title{
+  display:flex; justify-content:space-between; align-items:baseline; gap:10px; flex-wrap:wrap;
+  font-size:13px; font-weight:700; margin:0 0 10px;
 }
-.subnav a:hover, .subnav a.active{background:var(--surface-2); color:var(--accent);}
+.card-title .muted{font-weight:500; font-size:12px;}
+.link-more{font-size:12px; font-weight:600; text-decoration:none;}
+.link-more:hover{text-decoration:underline;}
+.grid-2-1{grid-template-columns:minmax(0,2fr) minmax(0,1fr);}
+.chart-box-sm{height:260px;}
+.bg-pos{background:var(--green);} .bg-neg{background:var(--red);}
+.snap-row{display:flex; justify-content:space-between; gap:10px; font-size:12.5px; padding:4px 0;}
+.snap-row span:first-child{color:var(--text-muted);}
+.split-bar{display:flex; height:6px; border-radius:3px; overflow:hidden; background:var(--border); margin:2px 0 8px;}
+.split-bar i{display:block; height:100%;}
+.snap-sub{font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; color:var(--text-faint); margin:12px 0 2px;}
+.rank-list{list-style:none; margin:0; padding:0;}
+.rank-list li{display:flex; justify-content:space-between; align-items:baseline; gap:10px; padding:7px 0; border-bottom:1px solid var(--border); font-size:13px;}
+.rank-list li:last-child{border-bottom:none;}
+.rank-list .nm{font-weight:600; min-width:0; overflow-wrap:anywhere;}
+.rank-list .sub{display:block; font-size:11.5px; font-weight:400; color:var(--text-faint);}
+.rank-list .pc{font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap;}
+
+/* ---------- Sector overview ---------- */
+.sector-summary p{margin:0 0 8px; font-size:13.5px; line-height:1.6;}
+.sector-summary p:last-child{margin-bottom:0;}
+.heat-grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(128px,1fr)); gap:6px;}
+.heat-tile{
+  border-radius:var(--radius); padding:9px 10px; border:1px solid var(--border); min-height:56px; min-width:0;
+  display:flex; flex-direction:column; justify-content:space-between; gap:4px;
+}
+.heat-tile .hn{font-size:12px; font-weight:600; line-height:1.25; overflow-wrap:anywhere;}
+.heat-tile .hp{font-size:14px; font-weight:800; font-variant-numeric:tabular-nums;}
+.mv-track{display:block; width:90px; height:6px; background:var(--border); border-radius:3px; overflow:hidden;}
+.mv-track i{display:block; height:100%;}
 
 /* ---------- Sections / cards ---------- */
-section{padding:34px 0;}
-section h2{font-size:19px; margin:0 0 4px; letter-spacing:-.01em;}
-.section-desc{color:var(--text-muted); font-size:13px; margin:0 0 18px;}
+.view-head{margin-bottom:14px;}
+.view-head h2{font-size:18px; margin:0 0 2px; letter-spacing:-.01em; font-weight:700;}
+.section-desc{color:var(--text-muted); font-size:13px; margin:0;}
 .card{
   background:var(--surface); border:1px solid var(--border); border-radius:var(--radius);
-  box-shadow:var(--shadow); padding:18px;
+  box-shadow:var(--shadow); padding:16px;
 }
 .chart-box{width:100%;}
 .chart-box-lg{height:420px;}
 @media(max-width:640px){.chart-box-lg{height:300px;}}
 .no-zoom-chart .modebar-container{display:none!important;}
-/* ---------- sector performance heatmap table ---------- */
-.heatmap-table{width:100%;border-collapse:collapse;font-size:13px;}
-.heatmap-table th{
-  text-align:left; padding:8px 12px; font-size:11px; font-weight:700;
-  text-transform:uppercase; color:var(--text-muted); border-bottom:1px solid var(--border);
-}
-.heatmap-table td{padding:9px 12px; border-bottom:1px solid var(--border); vertical-align:middle;}
-.heatmap-table tr:last-child td{border-bottom:none;}
-.heatmap-table .hm-rank{width:48px; color:var(--text-muted); font-weight:600;}
-.heatmap-table .hm-sector{font-weight:600;}
-.heatmap-table .hm-pct{width:110px; text-align:right; font-weight:700; border-radius:6px;}
-@media(max-width:640px){.heatmap-table{font-size:12px;} .heatmap-table th, .heatmap-table td{padding:7px 8px;}}
 .grid{display:grid; gap:14px;}
 .grid-4{grid-template-columns:repeat(4,1fr);}
 .grid-3{grid-template-columns:repeat(3,1fr);}
@@ -1883,14 +1937,13 @@ section h2{font-size:19px; margin:0 0 4px; letter-spacing:-.01em;}
 /* ---------- KPI cards ---------- */
 .kpi{position:relative; overflow:hidden;}
 .kpi .lbl{font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--text-muted);}
-.kpi .val{font-size:24px; font-weight:800; margin:6px 0 4px; letter-spacing:-.02em;}
+.kpi .val{font-size:22px; font-weight:800; margin:6px 0 4px; letter-spacing:-.02em;}
 .kpi .note{font-size:12px; color:var(--text-faint);}
-.kpi .icon{position:absolute; right:14px; top:14px; font-size:18px; opacity:.5;}
 
 /* exec summary */
 .exec-card{display:flex; gap:18px; align-items:flex-start; flex-wrap:wrap;}
 .exec-badge{
-  flex-shrink:0; width:56px; height:56px; border-radius:14px; display:flex; align-items:center; justify-content:center;
+  flex-shrink:0; width:44px; height:44px; border-radius:8px; display:flex; align-items:center; justify-content:center;
   font-size:24px; font-weight:800;
 }
 .exec-text{flex:1; min-width:240px; font-size:15px; line-height:1.6;}
@@ -1902,7 +1955,7 @@ section h2{font-size:19px; margin:0 0 4px; letter-spacing:-.01em;}
   flex:1; min-width:160px; padding:8px 12px; border-radius:8px; border:1px solid var(--border);
   background:var(--surface-2); color:var(--text); font-size:13px;
 }
-.table-wrap{overflow-x:auto; border:1px solid var(--border); border-radius:10px;}
+.table-wrap{overflow-x:auto; border:1px solid var(--border); border-radius:var(--radius);}
 table.data-table{width:100%; border-collapse:collapse; font-size:12.5px; min-width:520px;}
 table.data-table thead th{
   position:sticky; top:0; background:var(--accent); color:#fff; text-align:left;
@@ -1944,27 +1997,13 @@ table.stock-details-table td:first-child{color:var(--text-faint); white-space:no
 .ac-empty{padding:8px 12px; font-size:12px; color:var(--text-faint); font-style:italic;}
 
 
-/* ---------- sector nav / heatmap ---------- */
-#sectorFilterBar{display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px;}
+/* ---------- filter chips (Market Scanner tabs) ---------- */
 .chip-btn{
   border:1px solid var(--border); background:var(--surface); color:var(--text-muted); font-size:12.5px;
-  font-weight:600; padding:7px 14px; border-radius:999px; cursor:pointer; transition:.15s;
+  font-weight:600; padding:7px 14px; border-radius:var(--radius); cursor:pointer;
 }
 .chip-btn:hover{border-color:var(--accent-2);}
 .chip-btn.active{background:var(--accent); border-color:var(--accent); color:#fff;}
-
-/* sector detail card */
-.sector-card{margin-bottom:18px; scroll-margin-top:calc(var(--nav-h) + 14px);}
-.sector-card-head{display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; margin-bottom:10px;}
-.sector-card-head h3{margin:0; font-size:16px;}
-.sector-card-head .rank-badge{
-  font-size:11px; font-weight:700; color:var(--text-muted); background:var(--surface-2);
-  border:1px solid var(--border); padding:3px 9px; border-radius:999px;
-}
-.sector-stats{display:flex; gap:22px; flex-wrap:wrap; margin-bottom:12px; font-size:12.5px;}
-.sector-stats div span{display:block; color:var(--text-faint); font-size:10.5px; text-transform:uppercase; letter-spacing:.04em;}
-.sector-stats div b{font-size:15px;}
-.leader-line{font-size:12.5px; color:var(--text-muted); margin:8px 0 4px;}
 
 /* 52w position bar */
 .pos-bar{position:relative; height:6px; background:var(--border); border-radius:3px; margin:4px 0; min-width:80px;}
@@ -1977,7 +2016,7 @@ table.stock-details-table td:first-child{color:var(--text-faint); white-space:no
 
 /* warning banner */
 .warning-banner{
-  display:flex; align-items:center; gap:10px; padding:12px 14px; border-radius:10px;
+  display:flex; align-items:center; gap:10px; padding:12px 14px; border-radius:var(--radius);
   background:var(--red-bg); color:var(--red); border:1px solid var(--red); font-size:13px; font-weight:600;
   margin-bottom:14px;
 }
@@ -1990,7 +2029,7 @@ table.stock-details-table td:first-child{color:var(--text-faint); white-space:no
 
 /* score factor breakdown */
 .score-pill{
-  display:inline-block; padding:3px 10px; border-radius:999px; font-weight:800; font-size:12.5px; cursor:pointer;
+  display:inline-block; padding:3px 10px; border-radius:4px; font-weight:800; font-size:12.5px; cursor:pointer;
 }
 .factor-row{display:flex; justify-content:space-between; gap:10px; font-size:12px; padding:2px 0;}
 .factor-bar-wrap{flex:1; background:var(--border); border-radius:4px; height:6px; margin:0 8px; position:relative; top:4px;}
@@ -2015,23 +2054,43 @@ footer{padding:26px 0 50px; text-align:center; color:var(--text-faint); font-siz
   display:none; z-index:90;
 }
 
-/* collapsible mobile nav */
+/* ---------- Responsive: drawer navigation (same breakpoint as the old hamburger menu) ---------- */
+@media(max-width:1024px){
+  .grid-2-1{grid-template-columns:minmax(0,1fr);}
+}
 @media(max-width:860px){
-  #navlinks{
-    display:none; position:absolute; top:var(--nav-h); left:0; right:0; background:var(--surface);
-    flex-direction:column; border-bottom:1px solid var(--border); padding:8px; max-height:70vh; overflow-y:auto;
-  }
-  #navlinks.open{display:flex;}
+  :root{--nav-h:48px;}
+  .app{display:block;}
   #menuToggle{display:flex;}
   .brand span{display:none;}
+  #sidebar{
+    position:fixed; top:var(--nav-h); left:0; bottom:0; height:auto; width:min(280px,84vw); z-index:120;
+    transform:translateX(-100%); visibility:hidden; transition:transform .16s ease, visibility 0s linear .16s;
+  }
+  body.drawer-open #sidebar{transform:none; visibility:visible; transition:transform .16s ease; box-shadow:2px 0 10px rgba(0,0,0,.15);}
+  #scrim{
+    display:block; position:fixed; top:var(--nav-h); left:0; right:0; bottom:0; z-index:110;
+    background:rgba(20,28,38,.4); opacity:0; pointer-events:none; transition:opacity .16s ease;
+  }
+  body.drawer-open #scrim{opacity:1; pointer-events:auto;}
+  body.drawer-open{overflow:hidden;}
+  #main{padding:14px 14px 8px;}
+  .page-head{padding-bottom:10px; margin-bottom:14px;}
+  .chart-box-sm{height:220px;}
+}
+@media(max-width:480px){
+  h1.report-title{font-size:18px;}
+  .heat-grid{grid-template-columns:repeat(2,minmax(0,1fr));}
 }
 @media print{
   .no-print{display:none!important;}
-  html{scroll-behavior:auto;}
   body{background:#fff; color:#000;}
-  section{padding:14px 0; break-inside:avoid;}
+  #topnav, #sidebar, #scrim{display:none!important;}
+  .app{display:block;}
+  #main{padding:0;}
+  .view[hidden]{display:block!important;}
+  .view{padding:10px 0; break-inside:avoid-page;}
   .card{box-shadow:none; border:1px solid #ccc;}
-  #topnav{position:static;}
   a{color:#000; text-decoration:none;}
 }
 </style>
@@ -2040,80 +2099,121 @@ footer{padding:26px 0 50px; text-align:center; color:var(--text-faint); font-siz
 
 <nav id="topnav">
   <div class="container">
-    <div class="brand">NEPSE MARKET SUMMARY <span>&middot; Daily Intelligence</span></div>
-    <div id="navlinks" class="no-print">
-      <a href="index.html">Summary</a>
-      <a href="broker.html">Broker</a>
-      <a href="tech_signal.html">Technical Signal</a>
-    </div>
+    <div class="brand">NEPSE MARKET INTELLIGENCE <span>&middot; Integrated Market Research Dashboard</span></div>
     <div class="navtools no-print">
-      <button class="icon-btn" id="menuToggle" title="Menu">&#9776;</button>
-      <button class="icon-btn" id="themeToggle" title="Toggle theme">&#9789;</button>
+      <button class="icon-btn" id="menuToggle" type="button" title="Menu" aria-label="Open report navigation" aria-controls="sidebar" aria-expanded="false">&#9776;</button>
+      <button class="icon-btn" id="themeToggle" type="button" title="Toggle theme" aria-label="Toggle light/dark theme">&#9789;</button>
     </div>
   </div>
 </nav>
 
-<header class="report-header" id="overview">
-  <div class="container">
-    <div class="eyebrow">NEPSE Market Summary</div>
-    <h1 class="report-title">Daily Market Intelligence</h1>
-    <div class="report-sub" id="hdrSubtitle"></div>
-    <div class="header-meta">
-      <div>Report date: <b id="hdrDate">-</b></div>
-      <div>Prepared by: <b id="hdrPrep">-</b></div>
-      <div>Latest trading session: <b id="hdrSession">-</b></div>
-      <div>Last updated: <b id="hdrUpdated">-</b></div>
+<div class="app">
+  <aside id="sidebar" class="no-print" aria-label="Report navigation">
+    <div class="sb-brand"><b>NEPSE MARKET INTELLIGENCE</b><span>Integrated Market Research Dashboard</span></div>
+    <div class="sb-group-reports">
+      <div class="sb-title">Reports</div>
+      <ul class="sb-list" id="sbPages">
+        <li><a class="sb-link" href="index.html" aria-current="page"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg> Market Summary</a></li>
+        <li><a class="sb-link" href="broker.html"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/></svg> Broker Analysis</a></li>
+        <li><a class="sb-link" href="tech_signal.html"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg> Technical Analysis</a></li>
+      </ul>
     </div>
-  </div>
-</header>
+    <div class="sb-divider"></div>
+    <div class="sb-title">Market Summary sections</div>
+    <ul class="sb-list" id="sbViews">
+      <li><a class="sb-link" href="#overview" data-view="overview"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></svg> Overview</a></li>
+      <li><a class="sb-link" href="#market-performance" data-view="market-performance"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/></svg> Market Performance</a></li>
+      <li><a class="sb-link" href="#market-intelligence" data-view="market-intelligence"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg> Market Intelligence</a></li>
+      <li><a class="sb-link" href="#sector-overview" data-view="sector-overview"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9h9"/><path d="M21 12A9 9 0 1 1 12 3"/></svg> Sector Overview</a></li>
+      <li><a class="sb-link" href="#stock-rankings" data-view="stock-rankings"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg> Stock Rankings</a></li>
+      <li><a class="sb-link" href="#market-scanner" data-view="market-scanner"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg> Market Scanner</a></li>
+      <li><a class="sb-link" href="#observations" data-view="observations"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h10"/></svg> Observations</a></li>
+    </ul>
+  </aside>
+  <div id="scrim" class="no-print"></div>
 
-<main class="container">
+  <main id="main" tabindex="-1">
+    <header class="page-head">
+      <div>
+        <div class="eyebrow">NEPSE MARKET INTELLIGENCE</div>
+        <h1 class="report-title">Market Summary</h1>
+        <div class="report-sub" id="hdrSubtitle"></div>
+      </div>
+      <div class="header-meta">
+        <div>Report date: <b id="hdrDate">-</b></div>
+        <div>Prepared by: <b id="hdrPrep">-</b></div>
+        <div>Latest NEPSE session: <b id="hdrSession">-</b></div>
+        <div id="hdrStockWrap">Stock-data session: <b id="hdrStockSession">-</b></div>
+        <div>Generated (Asia/Kathmandu): <b id="hdrUpdated">-</b></div>
+      </div>
+    </header>
 
-  <section id="market-summary">
-    <h2>Executive Market Summary</h2>
-    <p class="section-desc">The day's market condition at a glance.</p>
-    <div class="card exec-card" id="execCard"></div>
-    <div class="grid grid-4" id="kpiGrid" style="margin-top:16px;"></div>
-  </section>
+    <section class="view" id="view-overview" data-view="overview" aria-labelledby="h-overview">
+      <div class="view-head"><h2 id="h-overview">Overview</h2><p class="section-desc">The day's market at a glance.</p></div>
+      <div id="overviewWarning"></div>
+      <div class="card exec-card" id="execCard"></div>
+      <div class="grid grid-4 mt" id="kpiGrid"></div>
+      <div class="grid grid-2-1 mt">
+        <div class="card">
+          <div class="card-title">NEPSE index &mdash; recent sessions <a class="link-more" href="#market-performance">Full performance</a></div>
+          <div id="overviewChart" class="chart-box chart-box-sm no-zoom-chart"></div>
+        </div>
+        <div class="card" id="overviewSnapshot"></div>
+      </div>
+      <div class="card mt">
+        <div class="card-title">Key observations <a class="link-more" href="#observations">All observations</a></div>
+        <ul class="obs-list" id="overviewObs"></ul>
+      </div>
+    </section>
 
-  <nav class="subnav no-print">
-    <a href="#overview">Overview</a>
-    <a href="#market-summary">Market Summary</a>
-    <a href="#market-intelligence">Market Intelligence</a>
-    <a href="#scanner">Scanner</a>
-    <a href="#stock-ranking">Ranking</a>
-    <a href="#sector-performance">Sector Performance</a>
-    <a href="#sector-analysis">Sector Analysis</a>
-    <a href="#insights">Insights</a>
-  </nav>
+    <section class="view" id="view-market-performance" data-view="market-performance" aria-labelledby="h-market-performance" hidden>
+      <div class="view-head"><h2 id="h-market-performance">Market Performance</h2>
+        <p class="section-desc" id="chartDaysDesc">NEPSE index over recent trading sessions. Hover any point for the index level and daily % change.</p></div>
+      <div class="card"><div id="nepseChart" class="chart-box chart-box-lg no-zoom-chart"></div></div>
+      <div class="card mt">
+        <h3 class="card-title">NEPSE Daily Market Table</h3>
+        <div id="dailyTableRoot"></div>
+      </div>
+    </section>
 
-  <section id="chart-section">
-    <h2>Market Performance</h2>
-    <p class="section-desc" id="chartDaysDesc">NEPSE index over recent trading sessions. Hover any point for the index level and daily % change.</p>
-    <div class="card"><div id="nepseChart" class="chart-box chart-box-lg no-zoom-chart"></div></div>
-    <div class="grid grid-3" id="perfIndicatorsGrid" style="margin-top:14px;">
+    <section class="view" id="view-market-intelligence" data-view="market-intelligence" aria-labelledby="h-market-intelligence" hidden>
+      <div class="view-head"><h2 id="h-market-intelligence">Market Intelligence</h2>
+        <p class="section-desc">Breadth, concentration, volatility and regime analytics beyond plain descriptive stats.</p></div>
+      <div class="grid grid-4" id="miGrid"></div>
+    <div class="grid grid-3 mt" id="perfIndicatorsGrid">
       <div class="card"><div class="lbl" style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;">Daily Volatility</div><div class="val" id="indVol" style="font-size:20px;font-weight:800;margin-top:6px;">-</div><div class="note" style="font-size:12px;color:var(--text-faint);">Std. deviation of daily % change</div></div>
       <div class="card"><div class="lbl" style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;">Average Daily Return</div><div class="val" id="indRet" style="font-size:20px;font-weight:800;margin-top:6px;">-</div><div class="note" style="font-size:12px;color:var(--text-faint);">Mean daily NEPSE % change</div></div>
       <div class="card"><div class="lbl" style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;">Average Intraday Range</div><div class="val" id="indRange" style="font-size:20px;font-weight:800;margin-top:6px;">-</div><div class="note" style="font-size:12px;color:var(--text-faint);">Average high-low range vs. open</div></div>
     </div>
-    <div class="card" style="margin-top:14px;">
-      <h3 style="margin-top:0;font-size:14px;">NEPSE Daily Market Table</h3>
-      <div id="dailyTableRoot"></div>
-    </div>
-  </section>
+      <div class="card mt">
+        <h3 class="card-title">NEPSE vs. Moving Averages</h3>
+        <div id="miAveragesRoot"></div>
+      </div>
+    </section>
 
-  <section id="market-intelligence">
-    <h2>Market Intelligence</h2>
-    <p class="section-desc">Breadth, concentration and regime analytics beyond plain descriptive stats.</p>
-    <div class="grid grid-4" id="miGrid"></div>
-    <div class="card" style="margin-top:14px;">
-      <h3 style="margin-top:0;font-size:14px;">NEPSE vs. Moving Averages</h3>
-      <div id="miAveragesRoot"></div>
-    </div>
-  </section>
+    <section class="view" id="view-sector-overview" data-view="sector-overview" aria-labelledby="h-sector-overview" hidden>
+      <div class="view-head"><h2 id="h-sector-overview">Sector Overview</h2>
+        <p class="section-desc">Sector index performance for the latest session. Relative Strength is the sector's % change minus the market (NEPSE) % change; Turnover Share is the sector's share of total market turnover.</p></div>
+      <div class="card sector-summary" id="sectorSummary"></div>
+      <div class="card mt">
+        <div class="card-title">Sector heatmap <span class="muted">% change, latest session</span></div>
+        <div id="sectorHeatmap" class="heat-grid"></div>
+      </div>
+      <div class="grid grid-2 mt" id="sectorMovers"></div>
+      <div class="card mt">
+        <div class="card-title">Sector comparison &amp; ranking <span class="muted">Click a column header to sort</span></div>
+        <div id="sectorTableRoot"></div>
+      </div>
+    </section>
 
-  <section id="scanner">
-    <h2>Market Scanner</h2>
+    <section class="view" id="view-stock-rankings" data-view="stock-rankings" aria-labelledby="h-stock-rankings" hidden>
+      <div class="view-head"><h2 id="h-stock-rankings">Stock Rankings &mdash; Opportunity Score</h2>
+        <p class="section-desc">A 0-100 composite of momentum, volume confirmation, trend, VWAP position, 52-week position and liquidity. Descriptive ranking only &mdash; not investment advice. Click a row's score to see its factor breakdown.</p></div>
+      <div class="card"><div id="rankingTableRoot"></div></div>
+    </section>
+
+    <section class="view" id="view-market-scanner" data-view="market-scanner" aria-labelledby="h-market-scanner" hidden>
+      <div class="view-head"><h2 id="h-market-scanner">Market Scanner</h2></div>
     <div id="scannerFilterBar" class="no-print"></div>
     <div id="scannerSectorFilterBar" class="no-print">
       <div class="symbol-autocomplete" data-role="sector-ac-wrap">
@@ -2122,41 +2222,22 @@ footer{padding:26px 0 50px; text-align:center; color:var(--text-faint); font-siz
       </div>
     </div>
     <div class="card"><div id="scannerTableRoot"></div></div>
-  </section>
+    </section>
 
-  <section id="stock-ranking">
-    <h2>Stock Ranking &mdash; Opportunity Score</h2>
-    <p class="section-desc">A 0-100 composite of momentum, volume confirmation, trend, VWAP position, 52-week position and liquidity. Descriptive ranking only &mdash; not investment advice. Click a row's score to see its factor breakdown.</p>
-    <div class="card"><div id="rankingTableRoot"></div></div>
-  </section>
+    <section class="view" id="view-observations" data-view="observations" aria-labelledby="h-observations" hidden>
+      <div class="view-head"><h2 id="h-observations">Observations</h2>
+        <p class="section-desc">Key observations from the latest session. Descriptive only &mdash; not investment advice.</p></div>
+      <div id="sessionWarning"></div>
+      <div class="card"><ul class="obs-list" id="obsList"></ul></div>
+    </section>
 
-  <section id="sector-performance">
-    <h2>Sector Performance</h2>
-    <p class="section-desc">All sectors ranked by latest-session % change.</p>
-    <div class="card"><div id="sectorHeatmapTable"></div></div>
-  </section>
+    <footer class="no-print">
+      <div id="footerText"></div>
+    </footer>
+  </main>
+</div>
 
-  <section id="sector-analysis">
-    <h2>Detailed Sector Analysis</h2>
-    <p class="section-desc">Select a sector to jump to its detailed breakdown. Relative Strength is the sector's % change minus the market (NEPSE) % change; Turnover Share is the sector's share of total market turnover.</p>
-    <div id="sectorFilterBar" class="no-print"></div>
-    <div id="sectorSections"></div>
-  </section>
-
-  <section id="insights">
-    <h2>Market Insights</h2>
-    <p class="section-desc">Key observations from the latest session. Descriptive only &mdash; not investment advice.</p>
-    <div id="sessionWarning"></div>
-    <ul class="obs-list" id="obsList"></ul>
-  </section>
-
-</main>
-
-<footer class="no-print">
-  <div id="footerText"></div>
-</footer>
-
-<button id="backToTop" class="no-print" title="Back to top">&#8593;</button>
+<button id="backToTop" class="no-print" type="button" title="Back to top" aria-label="Back to top">&#8593;</button>
 
 <script type="application/json" id="report-data">__REPORT_DATA_JSON__</script>
 <script>
@@ -2282,21 +2363,35 @@ function DataTable(root, opts){
 
 /* ---------------- chart theme + registry ---------------- */
 const THEME_COLORS = {
-  light:{bg:'#FFFFFF', grid:'#E2E8F0', text:'#16324F', muted:'#667085', green:'#198754', red:'#C0392B', accent:'#16324F'},
+  light:{bg:'#FFFFFF', grid:'#E3E6EA', text:'#1F2933', muted:'#5F6B7A', green:'#1E7B4F', red:'#B3382C', accent:'#2B3642'},
   dark:{bg:'#111A2B', grid:'#22304A', text:'#E7ECF3', muted:'#93A1B8', green:'#3DDC84', red:'#FF6B6B', accent:'#5B9BD5'}
 };
-function currentTheme(){ return document.documentElement.getAttribute('data-theme')||'dark'; }
+function currentTheme(){ return document.documentElement.getAttribute('data-theme')||'light'; }
 const chartRegistry = new Map();
-function safeDraw(id, fn){
-  try { fn(); }
+function isVisible(el){ return !!el && el.getClientRects().length > 0; }
+function chartKey(el){ return currentTheme() + '|' + Math.round(el.clientWidth); }
+/* A chart inside a hidden view has no size, so Plotly would lay it out at the
+   wrong width. Hidden charts are skipped here and drawn by redrawChartsIn()
+   when their view is shown. force=false skips a redraw when theme and width
+   are unchanged since the last successful draw. */
+function safeDraw(id, fn, force){
+  const el = document.getElementById(id);
+  if(el && !isVisible(el)) return;
+  if(el && !force && el.dataset.drawn === chartKey(el)) return;
+  try { fn(); if(el) el.dataset.drawn = chartKey(el); }
   catch(e){
     console.error('Chart render failed for ' + id, e);
-    const el = document.getElementById(id);
     if(el) el.innerHTML = '<div class="empty-note">Chart unavailable (charting library did not load - check your internet connection).</div>';
   }
 }
-function registerChart(id, drawFn){ chartRegistry.set(id, drawFn); safeDraw(id, drawFn); }
-function redrawAllCharts(){ chartRegistry.forEach((fn,id)=>safeDraw(id, fn)); }
+function registerChart(id, drawFn){ chartRegistry.set(id, drawFn); safeDraw(id, drawFn, true); }
+function redrawAllCharts(){ chartRegistry.forEach((fn,id)=>safeDraw(id, fn, true)); }
+function redrawChartsIn(root){
+  chartRegistry.forEach((fn,id)=>{
+    const el = document.getElementById(id);
+    if(el && root && root.contains(el)) safeDraw(id, fn, false);
+  });
+}
 let _resizeTimer = null;
 window.addEventListener('resize', ()=>{
   clearTimeout(_resizeTimer);
@@ -2373,28 +2468,24 @@ function drawLineChart(divId, dates, values, pct, opts){
 
 /* ---------------- header / meta ---------------- */
 function renderHeader(){
-  document.title = 'NEPSE Market Summary Today - ' + DATA.meta.report_date + ' | Nepal Stock Exchange Report';
+  document.title = 'NEPSE Market Intelligence | Market Summary - ' + DATA.meta.report_date;
   document.getElementById('hdrSubtitle').textContent = DATA.meta.report_date_long;
   document.getElementById('hdrDate').textContent = DATA.meta.report_date;
   document.getElementById('hdrPrep').textContent = DATA.meta.prepared_by;
   document.getElementById('hdrSession').textContent = DATA.meta.latest_session;
+  document.getElementById('hdrStockSession').textContent = DATA.meta.stock_session || '-';
+  if(DATA.meta.session_dates_consistent === false) document.getElementById('hdrStockWrap').classList.add('warn');
   document.getElementById('hdrUpdated').textContent = DATA.meta.generated_at;
   document.getElementById('footerText').innerHTML =
-    `NEPSE Market Summary &middot; Prepared by ${escapeHtml(DATA.meta.prepared_by)} &middot; Report date: ${escapeHtml(DATA.meta.report_date)} &middot; Generated ${escapeHtml(DATA.meta.generated_at)}`;
+    `NEPSE Market Intelligence &middot; Market Summary &middot; Prepared by ${escapeHtml(DATA.meta.prepared_by)} &middot; Report date: ${escapeHtml(DATA.meta.report_date)} &middot; Generated ${escapeHtml(DATA.meta.generated_at)}`;
 }
 
 /* ---------------- KPI cards ---------------- */
-const KPI_ICONS = {
-  'NEPSE Index':'\u25C9', 'Point Change':'\u0394', 'Percentage Change':'%',
-  'Turnover':'\u20A8', 'Intraday Range':'\u2195', 'Daily Volatility':'\u26A1',
-  'Average Daily Return':'\u2211', 'Avg. Intraday Range':'\u2195'
-};
 function renderKPIs(){
   const grid = document.getElementById('kpiGrid');
   grid.innerHTML = DATA.kpis.map(k=>{
     const cls = k.positive===null ? '' : (k.positive ? 'pos' : 'neg');
     return `<div class="card kpi">
-      <span class="icon">${KPI_ICONS[k.label]||'\u25CF'}</span>
       <div class="lbl">${escapeHtml(k.label)}</div>
       <div class="val ${cls}">${escapeHtml(k.value)}</div>
       <div class="note">${escapeHtml(k.note)}</div>
@@ -2579,106 +2670,143 @@ function renderWeek52Table(root, rows, kind){
 }
 
 
-/* ---------------- sector performance heatmap (color-graded table) ---------------- */
-function renderSectorHeatmap(){
-  const ranked = DATA.sector_breadth.ranked.slice().sort((a,b)=>b.pct-a.pct); // descending, best first
-  const maxAbs = Math.max(1e-9, ...ranked.map(r=>Math.abs(r.pct)));
-  const rows = ranked.map((r,i)=>{
-    // Color intensity scales with the magnitude of the move relative to
-    // the largest move in today's sector list -- bigger move, deeper cell.
-    const alpha = 0.12 + 0.78 * (Math.abs(r.pct)/maxAbs);
-    const rgb = r.pct>=0 ? '25,135,84' : '192,57,43';
-    const textColor = alpha > 0.45 ? '#fff' : (r.pct>=0 ? 'var(--green)' : 'var(--red)');
-    return `<tr>
-      <td class="hm-rank">${i+1}</td>
-      <td class="hm-sector">${escapeHtml(r.sector)}</td>
-      <td class="hm-pct" style="background:rgba(${rgb},${alpha.toFixed(2)});color:${textColor};">${fmtPct(r.pct)}</td>
-    </tr>`;
+/* ---------------- overview view ---------------- */
+function renderOverview(){
+  const c = DATA.nepse_chart;
+  drawLineChart('overviewChart', c.dates, c.close, c.pct, {
+    disableZoom:true, responsiveDays:{ mobile:7, desktop:10 }
+  });
+
+  const mi = DATA.market_intelligence;
+  const rows = sectorRows();
+  let h = '<div class="card-title">Market snapshot</div>';
+  if(mi){
+    const tot = (mi.advancers + mi.decliners + mi.unchanged) || 1;
+    h += `<div class="snap-row"><span>Stock breadth</span><span><b class="pos">${fmtInt(mi.advancers)}</b> / <b class="neg">${fmtInt(mi.decliners)}</b> / ${fmtInt(mi.unchanged)}</span></div>
+      <div class="split-bar" role="img" aria-label="${mi.advancers} advancing, ${mi.decliners} declining, ${mi.unchanged} unchanged stocks">
+        <i class="bg-pos" style="width:${mi.advancers/tot*100}%"></i><i class="bg-neg" style="width:${mi.decliners/tot*100}%"></i></div>
+      <div class="snap-row"><span>Advance/Decline ratio</span><b>${mi.ad_ratio===null?'\u2014':fmtNum(mi.ad_ratio,2)}</b></div>
+      <div class="snap-row"><span>Trend regime</span><b>${escapeHtml(mi.trend_regime)}</b></div>`;
+  }
+  const li = r => `<li><span class="nm">${escapeHtml(r.name)}</span><span class="pc ${pctClass(r.pct)}">${fmtPct(r.pct)}</span></li>`;
+  const lead = rows.filter(r=>r.pct>0).slice(0,3);
+  const lag = rows.filter(r=>r.pct<0).slice(-3).reverse();
+  if(lead.length) h += `<div class="snap-sub">Leading sectors</div><ul class="rank-list">${lead.map(li).join('')}</ul>`;
+  if(lag.length) h += `<div class="snap-sub">Lagging sectors</div><ul class="rank-list">${lag.map(li).join('')}</ul>`;
+  document.getElementById('overviewSnapshot').innerHTML = h;
+
+  const obs = (DATA.observations || []).slice(0,3);
+  document.getElementById('overviewObs').innerHTML = obs.length
+    ? obs.map(o=>`<li>${escapeHtml(o)}</li>`).join('')
+    : '<li>No observations available for this session.</li>';
+}
+
+/* ---------------- sector overview (simplified) ----------------
+   Sector-level summary data only: DATA.sector_breadth (ranked % change plus
+   advancer/decliner counts) joined with the summary fields of DATA.sectors
+   (index level, rank, relative strength, turnover share, A/D/U counts). */
+let _sectorRows = null;
+function sectorRows(){
+  if(_sectorRows) return _sectorRows;
+  const sb = DATA.sector_breadth || {};
+  const detail = new Map((DATA.sectors || []).map(s=>[String(s.name).trim().toLowerCase(), s]));
+  const nz = v => (v===undefined ? null : v);
+  _sectorRows = (sb.ranked || [])
+    .filter(r=>r && r.pct!==null && r.pct!==undefined)
+    .slice().sort((a,b)=>b.pct-a.pct)
+    .map((r,i)=>{
+      const s = detail.get(String(r.sector).trim().toLowerCase()) || {};
+      return {
+        name:r.sector, pct:r.pct, rank:(nz(s.rank) || i+1), index:nz(s.index_level),
+        rs:nz(s.relative_strength), share:nz(s.turnover_concentration_pct),
+        adv:nz(s.advancers), dec:nz(s.decliners), unch:nz(s.unchanged)
+      };
+    });
+  return _sectorRows;
+}
+
+function renderSectorSummary(rows){
+  const root = document.getElementById('sectorSummary');
+  if(!rows.length){ root.innerHTML = '<div class="empty-note">Sector data is not available for this session.</div>'; return; }
+  const sb = DATA.sector_breadth;
+  const best = rows[0], worst = rows[rows.length-1];
+  let p1 = `<b>${sb.advancers}</b> of <b>${rows.length}</b> sectors advanced, <b>${sb.decliners}</b> declined and <b>${sb.unchanged}</b> were unchanged. `
+    + `<b>${escapeHtml(best.name)}</b> was the strongest sector at <b class="${pctClass(best.pct)}">${fmtPct(best.pct)}</b>`;
+  if(rows.length>1){
+    p1 += `, while <b>${escapeHtml(worst.name)}</b> was the weakest at <b class="${pctClass(worst.pct)}">${fmtPct(worst.pct)}</b>, a spread of ${fmtNum(best.pct-worst.pct,2)} percentage points`;
+  }
+  p1 += '.';
+  const parts = [];
+  const withRs = rows.filter(r=>r.rs!==null);
+  if(withRs.length){
+    const out = withRs.filter(r=>r.rs>0).length;
+    parts.push(`${out} of ${withRs.length} sectors outperformed NEPSE (<span class="${pctClass(DATA.market_read.pct_change)}">${fmtPct(DATA.market_read.pct_change)}</span>).`);
+  }
+  const withShare = rows.filter(r=>r.share!==null);
+  if(withShare.length){
+    const top = withShare.reduce((a,b)=>b.share>a.share?b:a);
+    parts.push(`<b>${escapeHtml(top.name)}</b> accounted for the largest share of market turnover (${fmtNum(top.share,1)}%).`);
+  }
+  root.innerHTML = `<p>${p1}</p>` + (parts.length ? `<p>${parts.join(' ')}</p>` : '');
+}
+
+function renderSectorHeatmapTiles(rows){
+  const root = document.getElementById('sectorHeatmap');
+  if(!rows.length){ root.innerHTML = '<div class="empty-note">No sector data available.</div>'; return; }
+  const maxAbs = Math.max(...rows.map(r=>Math.abs(r.pct)), 0.01);
+  root.innerHTML = rows.map(r=>{
+    const strength = Math.min(1, Math.abs(r.pct)/maxAbs);
+    const mix = r.pct===0 ? 0 : Math.round(12 + 40*strength);
+    const base = r.pct>0 ? 'var(--green)' : 'var(--red)';
+    const bg = r.pct===0 ? 'var(--surface-2)' : `color-mix(in srgb, ${base} ${mix}%, var(--surface))`;
+    return `<div class="heat-tile" style="background:${bg};" title="${escapeHtml(r.name)}: ${fmtPct(r.pct)}">
+      <span class="hn">${escapeHtml(r.name)}</span><span class="hp">${fmtPct(r.pct)}</span></div>`;
   }).join('');
-  document.getElementById('sectorHeatmapTable').innerHTML = `
-    <table class="heatmap-table">
-      <thead><tr><th>Rank</th><th>Sector</th><th>% Change</th></tr></thead>
-      <tbody>${rows}</tbody>
-    </table>`;
 }
 
-/* ---------------- sector filter + detail sections ---------------- */
-let activeSectorKey = 'all';
-function renderSectorFilterBar(){
-  const bar = document.getElementById('sectorFilterBar');
-  let html = `<button class="chip-btn active" data-key="all">All</button>`;
-  DATA.sectors.forEach(s=>{ html += `<button class="chip-btn" data-key="${s.key}">${escapeHtml(s.name)}</button>`; });
-  bar.innerHTML = html;
-  bar.querySelectorAll('.chip-btn').forEach(btn=>{
-    btn.addEventListener('click', ()=>{
-      bar.querySelectorAll('.chip-btn').forEach(b=>b.classList.remove('active'));
-      btn.classList.add('active');
-      const key = btn.getAttribute('data-key');
-      activeSectorKey = key;
-      if(key==='all'){ document.getElementById('sector-analysis').scrollIntoView({behavior:'smooth'}); }
-      else { document.getElementById('sector-'+key).scrollIntoView({behavior:'smooth'}); }
-    });
+function renderSectorMovers(rows){
+  const root = document.getElementById('sectorMovers');
+  const item = r => {
+    const sub = [];
+    if(r.rs!==null) sub.push('vs NEPSE ' + fmtPct(r.rs));
+    if(r.share!==null) sub.push('turnover share ' + fmtNum(r.share,1) + '%');
+    return `<li><span class="nm">${escapeHtml(r.name)}${sub.length?`<span class="sub">${sub.join(' &middot; ')}</span>`:''}</span>`
+      + `<span class="pc ${pctClass(r.pct)}">${fmtPct(r.pct)}</span></li>`;
+  };
+  const card = (title, list, emptyMsg) =>
+    `<div class="card"><div class="card-title">${title}</div>` +
+    (list.length ? `<ul class="rank-list">${list.map(item).join('')}</ul>` : `<div class="empty-note">${emptyMsg}</div>`) + '</div>';
+  root.innerHTML =
+    card('Strongest sectors', rows.filter(r=>r.pct>0).slice(0,3), 'No sectors advanced in this session.') +
+    card('Weakest sectors', rows.filter(r=>r.pct<0).slice(-3).reverse(), 'No sectors declined in this session.');
+}
+
+function renderSectorTable(rows){
+  const root = document.getElementById('sectorTableRoot');
+  if(!rows.length){ root.innerHTML = '<div class="empty-note">No sector data available.</div>'; return; }
+  const maxAbs = Math.max(...rows.map(r=>Math.abs(r.pct)), 0.01);
+  DataTable(root, {
+    pageSize: 25, search:false, defaultSortKey:'rank', defaultSortDir:1,
+    columns:[
+      {key:'rank', label:'Rank', num:true, text:r=>r.rank, sort:r=>r.rank},
+      {key:'name', label:'Sector', text:r=>`<b>${escapeHtml(r.name)}</b>`, sort:r=>r.name},
+      {key:'pct', label:'% Chg.', num:true, text:r=>fmtPct(r.pct), sort:r=>r.pct, cellClass:r=>pctClass(r.pct)},
+      {key:'rs', label:'vs NEPSE', num:true, text:r=>fmtPct(r.rs), sort:r=>r.rs, cellClass:r=>pctClass(r.rs)},
+      {key:'share', label:'Turnover Share', num:true, text:r=>r.share===null?'\u2014':fmtNum(r.share,1)+'%', sort:r=>r.share},
+      {key:'index', label:'Index', num:true, text:r=>fmtNum(r.index), sort:r=>r.index},
+      {key:'adv', label:'Adv / Dec / Unch', num:true, text:r=>r.adv===null?'\u2014':`${r.adv} / ${r.dec} / ${r.unch}`, sort:r=>r.adv},
+      {key:'move', label:'Move', text:r=>`<span class="mv-track"><i class="${r.pct>=0?'bg-pos':'bg-neg'}" style="width:${Math.abs(r.pct)/maxAbs*100}%"></i></span>`, sort:r=>r.pct},
+    ],
+    rows: rows
   });
 }
-function renderSectorSections(){
-  const root = document.getElementById('sectorSections');
-  root.innerHTML = DATA.sectors.map(s=>`
-    <div class="card sector-card" id="sector-${s.key}">
-      <div class="sector-card-head">
-        <h3>${escapeHtml(s.name)}</h3>
-        <span class="rank-badge">Rank #${s.rank||'-'} of ${DATA.sectors.length}</span>
-      </div>
-      <div class="sector-stats">
-        <div><span>Index Level</span><b>${fmtNum(s.index_level)}</b></div>
-        <div><span>% Change</span><b class="${pctClass(s.pct_change)}">${fmtPct(s.pct_change)}</b></div>
-        <div><span>Relative Strength</span><b class="${pctClass(s.relative_strength)}">${s.relative_strength===null?'\u2014':fmtPct(s.relative_strength)}</b></div>
-        <div><span>Turnover</span><b>${fmtMoney(s.turnover)}</b></div>
-        <div><span>Turnover Share</span><b>${s.turnover_concentration_pct===null?'\u2014':fmtNum(s.turnover_concentration_pct,1)+'%'}</b></div>
-        <div><span>Advancers</span><b class="pos">${s.advancers}</b></div>
-        <div><span>Decliners</span><b class="neg">${s.decliners}</b></div>
-        <div><span>Unchanged</span><b>${s.unchanged}</b></div>
-      </div>
-      <p class="section-desc" id="sectorChartDesc_${s.key}" style="margin:2px 0 8px;"></p>
-      <div id="sectorChart_${s.key}" style="width:100%;height:260px;" class="no-zoom-chart"></div>
-      <div class="leader-line">
-        ${s.leader_volume ? `Highest volume: <b>${escapeHtml(s.leader_volume.symbol)}</b> (${fmtInt(s.leader_volume.volume)} shares)` : ''}
-        ${s.leader_turnover ? ` &nbsp;&middot;&nbsp; Highest turnover: <b>${escapeHtml(s.leader_turnover.symbol)}</b> (${fmtMoney(s.leader_turnover.turnover)})` : ''}
-      </div>
-      <h4 style="font-size:13px;margin:14px 0 8px;">Top Movers</h4>
-      <div id="sectorMovers_${s.key}"></div>
-    </div>
-  `).join('');
 
-  DATA.sectors.forEach(s=>{
-    // Same zoom-disabled / responsive-days behavior as the main NEPSE chart:
-    // 7 sessions on narrow/mobile screens, 15 on wider screens.
-    drawLineChart('sectorChart_'+s.key, s.chart.dates, s.chart.close, s.chart.pct, {
-      disableZoom:true,
-      responsiveDays:{ mobile:7, desktop:15 },
-      onDaysChange: n => {
-        const el = document.getElementById('sectorChartDesc_'+s.key);
-        if(el) el.textContent = `${s.name} index over the last ${n} trading session${n===1?'':'s'}.`;
-      }
-    });
-    const moversRoot = document.getElementById('sectorMovers_'+s.key);
-    if(!s.movers.length){
-      moversRoot.innerHTML = '<div class="empty-note">No stock-level data available for this sector on the latest trading date.</div>';
-      return;
-    }
-    DataTable(moversRoot, {
-      pageSize:8, search:true,
-      columns:[
-        {key:'symbol', label:'Symbol', text:r=>`<b>${escapeHtml(r.symbol)}</b>`, sort:r=>r.symbol},
-        {key:'ltp', label:'LTP', num:true, text:r=>fmtNum(r.ltp), sort:r=>r.ltp},
-        {key:'pct', label:'% Chg.', num:true, text:r=>fmtPct(r.pct), sort:r=>r.pct, cellClass:r=>pctClass(r.pct)},
-        {key:'volume', label:'Volume', num:true, text:r=>fmtInt(r.volume), sort:r=>r.volume},
-        {key:'turnover', label:'Turnover', num:true, text:r=>fmtMoney(r.turnover), sort:r=>r.turnover},
-        {key:'wk_high', label:'52W High', num:true, text:r=>fmtNum(r.wk_high), sort:r=>r.wk_high},
-        {key:'wk_low', label:'52W Low', num:true, text:r=>fmtNum(r.wk_low), sort:r=>r.wk_low},
-      ],
-      rows: s.movers
-    });
-  });
+function renderSectorOverview(){
+  const rows = sectorRows();
+  renderSectorSummary(rows);
+  renderSectorHeatmapTiles(rows);
+  renderSectorMovers(rows);
+  renderSectorTable(rows);
 }
 
 /* ---------------- market scanner ----------------
@@ -2904,6 +3032,8 @@ function renderObservations(){
   } else {
     warnRoot.innerHTML = '';
   }
+  const ow = document.getElementById('overviewWarning');
+  if(ow) ow.innerHTML = warnRoot.innerHTML;
 }
 
 /* ---------------- market intelligence ---------------- */
@@ -2996,7 +3126,7 @@ function renderStockRanking(){
 /* ---------------- theme ---------------- */
 function initTheme(){
   const saved = localStorage.getItem('nepse-theme');
-  document.documentElement.setAttribute('data-theme', saved || 'dark');
+  document.documentElement.setAttribute('data-theme', saved === 'dark' ? 'dark' : 'light');
   document.getElementById('themeToggle').addEventListener('click', ()=>{
     const cur = document.documentElement.getAttribute('data-theme')==='dark' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', cur);
@@ -3005,25 +3135,79 @@ function initTheme(){
   });
 }
 
-/* ---------------- nav / mobile menu / back to top ---------------- */
+/* ---------------- navigation: views, hash routing, mobile drawer ----------------
+   One router drives everything: the sidebar links (and any in-page link such as
+   href="#observations") are plain hash links, so the browser's back/forward
+   buttons work and a refreshed or shared URL opens the same view. Listeners are
+   attached once, in initNav(); switching views only toggles [hidden] and
+   aria-current and never re-renders content. */
+const VIEW_IDS = ['overview','market-performance','market-intelligence','sector-overview','stock-rankings','market-scanner','observations'];
+function viewFromHash(){
+  let h = '';
+  try { h = decodeURIComponent((location.hash || '').replace(/^#/, '')); } catch(e){ h = ''; }
+  return VIEW_IDS.includes(h) ? h : 'overview';
+}
+function showView(id){
+  if(!VIEW_IDS.includes(id)) id = 'overview';
+  document.querySelectorAll('.view').forEach(el=>{ el.hidden = el.getAttribute('data-view') !== id; });
+  document.querySelectorAll('#sbViews .sb-link').forEach(a=>{
+    if(a.getAttribute('data-view') === id) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  });
+  redrawChartsIn(document.getElementById('view-' + id));
+}
+function setDrawer(open){
+  const toggle = document.getElementById('menuToggle');
+  document.body.classList.toggle('drawer-open', open);
+  toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  toggle.setAttribute('aria-label', open ? 'Close report navigation' : 'Open report navigation');
+}
 function initNav(){
-  const links = document.querySelectorAll('.subnav a');
-  const sections = Array.from(links).map(a=>document.querySelector(a.getAttribute('href'))).filter(Boolean);
-  const observer = new IntersectionObserver((entries)=>{
-    entries.forEach(entry=>{
-      if(entry.isIntersecting){
-        links.forEach(l=>l.classList.remove('active'));
-        const match = document.querySelector(`.subnav a[href="#${entry.target.id}"]`);
-        if(match) match.classList.add('active');
-      }
-    });
-  }, {rootMargin:'-40% 0px -55% 0px'});
-  sections.forEach(s=>observer.observe(s));
+  const main = document.getElementById('main');
+  const toggle = document.getElementById('menuToggle');
+  const sidebar = document.getElementById('sidebar');
+  const viewLinks = Array.from(document.querySelectorAll('#sbViews .sb-link'));
 
-  const menuToggle = document.getElementById('menuToggle');
-  const navlinks = document.getElementById('navlinks');
-  menuToggle.addEventListener('click', ()=>navlinks.classList.toggle('open'));
-  navlinks.querySelectorAll('a').forEach(l=>l.addEventListener('click', ()=>navlinks.classList.remove('open')));
+  function route(fromUser){
+    showView(viewFromHash());
+    setDrawer(false);
+    if(fromUser){ window.scrollTo(0, 0); main.focus({preventScroll:true}); }
+  }
+  window.addEventListener('hashchange', ()=>route(true));
+  route(false);
+
+  // Clicking the link of the view that is already open does not fire hashchange, so close the drawer here too.
+  viewLinks.forEach(a=>a.addEventListener('click', ()=>{ setDrawer(false); main.focus({preventScroll:true}); }));
+
+  toggle.addEventListener('click', ()=>{
+    const open = !document.body.classList.contains('drawer-open');
+    setDrawer(open);
+    if(open){ const cur = sidebar.querySelector('#sbViews [aria-current="page"]') || viewLinks[0]; if(cur) cur.focus(); }
+  });
+  document.getElementById('scrim').addEventListener('click', ()=>setDrawer(false));
+  document.addEventListener('keydown', e=>{
+    if(e.key === 'Escape' && document.body.classList.contains('drawer-open')){ setDrawer(false); toggle.focus(); }
+  });
+  // Arrow / Home / End move between the view links; Tab and Enter work as usual.
+  document.getElementById('sbViews').addEventListener('keydown', e=>{
+    const i = viewLinks.indexOf(document.activeElement);
+    if(i < 0) return;
+    let n = null;
+    if(e.key === 'ArrowDown') n = (i + 1) % viewLinks.length;
+    else if(e.key === 'ArrowUp') n = (i - 1 + viewLinks.length) % viewLinks.length;
+    else if(e.key === 'Home') n = 0;
+    else if(e.key === 'End') n = viewLinks.length - 1;
+    if(n !== null){ e.preventDefault(); viewLinks[n].focus(); }
+  });
+  // Leaving the mobile layout while the drawer is open must not leave the page scroll-locked.
+  window.matchMedia('(min-width: 861px)').addEventListener('change', e=>{ if(e.matches) setDrawer(false); });
+
+  // Printing shows every view; charts in views that were hidden are drawn first.
+  window.addEventListener('beforeprint', ()=>{
+    document.querySelectorAll('.view').forEach(el=>{ el.hidden = false; });
+    redrawAllCharts();
+  });
+  window.addEventListener('afterprint', ()=>showView(viewFromHash()));
 
   const backBtn = document.getElementById('backToTop');
   window.addEventListener('scroll', ()=>{ backBtn.style.display = window.scrollY>400 ? 'block' : 'none'; });
@@ -3039,12 +3223,11 @@ function boot(){
   safeCall(renderHeader, 'renderHeader');
   safeCall(renderKPIs, 'renderKPIs');
   safeCall(renderExec, 'renderExec');
+  safeCall(renderOverview, 'renderOverview');
   safeCall(renderMarketChart, 'renderMarketChart');
   safeCall(renderMarketIntelligence, 'renderMarketIntelligence');
   safeCall(renderStockRanking, 'renderStockRanking');
-  safeCall(renderSectorHeatmap, 'renderSectorHeatmap');
-  safeCall(renderSectorFilterBar, 'renderSectorFilterBar');
-  safeCall(renderSectorSections, 'renderSectorSections');
+  safeCall(renderSectorOverview, 'renderSectorOverview');
   safeCall(renderScanner, 'renderScanner');
   safeCall(renderObservations, 'renderObservations');
   safeCall(initTheme, 'initTheme');

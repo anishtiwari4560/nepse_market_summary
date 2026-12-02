@@ -1918,7 +1918,7 @@ for label, n_days in PERIOD_DEFINITIONS.items():
 # 7. Embedded CSS + vanilla JavaScript (no external dependencies, no charting libraries, no popups)
 # 8. `generate_broker_html_report()` — the single entry point that assembles and writes the final file
 #
-# The output file is always named from the **detected** `latest_date` (never hardcoded) and written to `reports/html_report/YYYY-MM-DD-nepse_broker_analysis.html`. The generated HTML is fully standalone — it does not require Jupyter, a server, or an internet connection to view (no CDN links are used).
+# The output file is always named from the **detected** `latest_date` (never hardcoded) and written to `reports/show/broker.html` (overwritten on every run). The generated HTML is fully standalone — it does not require Jupyter, a server, or an internet connection to view (no CDN links are used).
 
 
 # ## 5.1 Report Configuration
@@ -1929,8 +1929,17 @@ for label, n_days in PERIOD_DEFINITIONS.items():
 import json
 import math
 
-REPORT_OUTPUT_DIR = Path("reports/html_report")
+# Integrated-site output: one fixed file, overwritten on every run (no date-stamped filename).
+# PROJECT_ROOT is defined in Part 1 (E:\nepse-market-report when run from the project tree).
+OUTPUT_DIR = PROJECT_ROOT / "reports" / "show"
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+OUTPUT_HTML = OUTPUT_DIR / "broker.html"
+REPORT_OUTPUT_DIR = OUTPUT_DIR      # kept for backward compatibility with any code that referenced it
 REPORT_GENERATED_AT = pd.Timestamp.now()
+SITE_NAME = "NEPSE MARKET INTELLIGENCE"
+SITE_SUBTITLE = "Integrated Market Research Dashboard"
+PAGE_NAME = "Broker Analysis"
+ACTIVE_PAGE_HREF = "broker.html"
 CURRENCY_PREFIX = "Rs. "
 
 
@@ -2057,10 +2066,96 @@ def net_qty_badge(value) -> str:
     return f'<span class="badge {cls}">{arrow} {fmt_int(abs(v))}</span>'
 
 
+# ## 5.2b Additional Formatting Helpers (dashboard)
+
+
+# In[38b]:
+
+def fmt_compact(x) -> str:
+    """Compact magnitude for chart labels (K / M / B). Exact values stay in tables and tooltips."""
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return "-"
+    if math.isnan(v) or math.isinf(v):
+        return "-"
+    a = abs(v)
+    sign = "-" if v < 0 else ""
+    for div, suffix in ((1e9, "B"), (1e6, "M"), (1e3, "K")):
+        if a >= div:
+            return f"{sign}{a / div:,.2f}{suffix}"
+    return f"{sign}{a:,.0f}"
+
+
+def fmt_score(x) -> str:
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return "-"
+    if math.isnan(v) or math.isinf(v):
+        return "-"
+    return f"{v:,.1f}"
+
+
+def score_bar(x) -> str:
+    """0-100 score rendered as a small bar plus the number."""
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return "-"
+    if math.isnan(v) or math.isinf(v):
+        return "-"
+    w = max(0.0, min(100.0, v))
+    return f'<span class="score"><span class="score-track"><i style="width:{w:.1f}%"></i></span>{v:,.1f}</span>'
+
+
+def activity_badge(label) -> str:
+    """Badge for the descriptive (non-attributive) activity_type labels."""
+    text = "" if label is None else str(label)
+    low = text.lower()
+    if "accumulation" in low or "net buying" in low:
+        cls = "pos"
+    elif "distribution" in low or "net selling" in low:
+        cls = "neg"
+    else:
+        cls = "neutral"
+    return f'<span class="badge {cls}">{esc(text)}</span>'
+
+
+def classification_badge(label) -> str:
+    text = "" if label is None else str(label)
+    low = text.lower()
+    cls = "pos" if "buyer" in low else ("neg" if "seller" in low else "neutral")
+    return f'<span class="badge {cls}">{esc(text)}</span>'
+
+
+def net_class(value) -> str:
+    try:
+        return "pos" if float(value) >= 0 else "neg"
+    except (TypeError, ValueError):
+        return "neutral"
+
+
 # ## 5.3 Generic HTML Table Renderer
 
 
 # In[39]:
+
+# Formatters whose output is a number. Their columns get the `num` class (right-aligned,
+# tabular figures) so numeric columns line up consistently in every table.
+NUMERIC_FORMATTERS = (fmt_int, fmt_money, fmt_pct, fmt_ratio, net_badge, net_qty_badge, fmt_score, score_bar)
+
+
+def _num_attr(fmt, extra: str = "") -> str:
+    is_num = fmt is not None and any(fmt is f for f in NUMERIC_FORMATTERS)
+    classes = " ".join(c for c in (extra, "num" if is_num else "") if c)
+    return f' class="{classes}"' if classes else ""
+
+
+def _table_wrap(inner: str, extra_class: str = "") -> str:
+    cls = ("table-wrap " + extra_class).strip()
+    return f'<div class="{cls}" tabindex="0" role="region" aria-label="Scrollable data table">{inner}</div>'
+
 
 def render_table(rows, columns, table_class="data-table", empty_msg="No data available.", table_id=None):
     """
@@ -2069,20 +2164,17 @@ def render_table(rows, columns, table_class="data-table", empty_msg="No data ava
     """
     if not rows:
         return f'<p class="empty-note">{esc(empty_msg)}</p>'
-    thead = "<tr>" + "".join(f"<th>{esc(label)}</th>" for _, label, _ in columns) + "</tr>"
+    thead = "<tr>" + "".join(f"<th{_num_attr(fmt)}>{esc(label)}</th>" for _, label, fmt in columns) + "</tr>"
     body_parts = []
     for row in rows:
         cells = []
         for key, _label, fmt in columns:
             val = row.get(key)
-            cells.append(f"<td>{fmt(val) if fmt else esc(val)}</td>")
+            cells.append(f"<td{_num_attr(fmt)}>{fmt(val) if fmt else esc(val)}</td>")
         body_parts.append("<tr>" + "".join(cells) + "</tr>")
     tbody = "".join(body_parts)
     id_attr = f' id="{esc(table_id)}"' if table_id else ""
-    return (
-        f'<div class="table-wrap"><table class="{table_class}"{id_attr}>'
-        f"<thead>{thead}</thead><tbody>{tbody}</tbody></table></div>"
-    )
+    return _table_wrap(f'<table class="{table_class}"{id_attr}><thead>{thead}</thead><tbody>{tbody}</tbody></table>')
 
 
 def render_sortable_table(rows, columns, table_id, sortable_keys=(), table_class="data-table",
@@ -2095,13 +2187,13 @@ def render_sortable_table(rows, columns, table_id, sortable_keys=(), table_class
     if not rows:
         return f'<p class="empty-note">{esc(empty_msg)}</p>'
     thead_cells = []
-    for key, label, _fmt in columns:
+    for key, label, fmt in columns:
         if key in sortable_keys:
             thead_cells.append(
-                f'<th data-key="{esc(key)}" class="sortable">{esc(label)}<span class="sort-arrow"></span></th>'
+                f'<th data-key="{esc(key)}"{_num_attr(fmt, "sortable")}>{esc(label)}<span class="sort-arrow"></span></th>'
             )
         else:
-            thead_cells.append(f"<th>{esc(label)}</th>")
+            thead_cells.append(f"<th{_num_attr(fmt)}>{esc(label)}</th>")
     thead = "<tr>" + "".join(thead_cells) + "</tr>"
     body_parts = []
     for row in rows:
@@ -2111,14 +2203,14 @@ def render_sortable_table(rows, columns, table_id, sortable_keys=(), table_class
             content = fmt(val) if fmt else esc(val)
             if key in sortable_keys:
                 raw = val if isinstance(val, (int, float)) and pd.notna(val) else 0
-                cells.append(f'<td data-key="{esc(key)}" data-value="{raw}">{content}</td>')
+                cells.append(f'<td data-key="{esc(key)}" data-value="{raw}"{_num_attr(fmt)}>{content}</td>')
             else:
-                cells.append(f"<td>{content}</td>")
+                cells.append(f"<td{_num_attr(fmt)}>{content}</td>")
         body_parts.append("<tr>" + "".join(cells) + "</tr>")
     tbody = "".join(body_parts)
-    return (
-        f'<div class="table-wrap"><table class="{table_class} sortable-table" id="{esc(table_id)}">'
-        f"<thead>{thead}</thead><tbody>{tbody}</tbody></table></div>"
+    return _table_wrap(
+        f'<table class="{table_class} sortable-table" id="{esc(table_id)}">'
+        f"<thead>{thead}</thead><tbody>{tbody}</tbody></table>"
     )
 
 
@@ -2132,7 +2224,7 @@ def build_search_box(input_id: str, target_ids: list, cols: list, placeholder: s
     list_id = f"{input_id}List"
     return (
         f'<div class="search-box"><input type="text" id="{esc(input_id)}" class="row-filter" '
-        f'list="{esc(list_id)}" autocomplete="off" '
+        f'list="{esc(list_id)}" autocomplete="off" aria-label="{esc(placeholder)}" '
         f'data-target="{esc(targets)}" data-cols="{esc(col_str)}" '
         f'placeholder="{esc(placeholder)}">'
         f'<datalist id="{esc(list_id)}"></datalist></div>'
@@ -2148,72 +2240,265 @@ def render_expandable_table(rows, columns, table_id, table_class="data-table",
     `.table-wrap` to a fixed height showing exactly 8 rows with the rest reachable by
     scrolling, so no server/client-side row truncation is needed here.
     """
-    if not rows:
-        return f'<p class="empty-note">{esc(empty_msg)}</p>'
-    thead = "<tr>" + "".join(f"<th>{esc(label)}</th>" for _, label, _ in columns) + "</tr>"
-    body_parts = []
-    for row in rows:
-        cells = []
-        for key, _label, fmt in columns:
-            val = row.get(key)
-            cells.append(f"<td>{fmt(val) if fmt else esc(val)}</td>")
-        body_parts.append("<tr>" + "".join(cells) + "</tr>")
-    tbody = "".join(body_parts)
-    return (
-        f'<div class="table-wrap"><table class="{table_class}" id="{esc(table_id)}">'
-        f"<thead>{thead}</thead><tbody>{tbody}</tbody></table></div>"
-    )
+    return render_table(rows, columns, table_class=table_class, empty_msg=empty_msg, table_id=table_id)
 
 
 def df_rows(df: pd.DataFrame) -> list:
     return df.to_dict(orient="records")
 
 
-# ## 5.4 Header & KPI Cards
+def render_df_table(df: pd.DataFrame, table_id: str = None, empty_msg: str = "No data available.") -> str:
+    """Render a DataFrame whose columns follow the Part 4 naming (Rank, Broker, '<P> Net Value',
+    '<P> Net Qty', 'Accumulation Score', 'Persistence Count', 'Activity Type', ...). Values are
+    shown as computed; only the display formatting is chosen from the column name."""
+    cols = []
+    for c in df.columns:
+        name = str(c)
+        if name == "Broker":
+            cols.append((c, name, lambda v: fmt_broker_id(v)))
+        elif name.endswith("Net Value"):
+            cols.append((c, name, net_badge))
+        elif name.endswith("Net Qty") or name.endswith("Net Quantity"):
+            cols.append((c, name, net_qty_badge))
+        elif name == "Accumulation Score":
+            cols.append((c, name, score_bar))
+        elif name in ("Persistence Count", "Rank"):
+            cols.append((c, name, fmt_int))
+        elif name == "Activity Type":
+            cols.append((c, name, activity_badge))
+        else:
+            cols.append((c, name, None))
+    return render_table(df_rows(df), cols, table_id=table_id, empty_msg=empty_msg)
+
+
+# ## 5.3b Native HTML/CSS Charts (no external libraries)
+# Pure markup + CSS bars. There is nothing to initialise or resize, so they render correctly the
+# moment a dashboard view becomes visible. Each chart sits beside the table holding the exact values.
+
+
+# In[39b]:
+
+def _finite(x):
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return None if (math.isnan(v) or math.isinf(v)) else v
+
+
+def chart_legend(items) -> str:
+    return '<div class="legend">' + "".join(
+        f'<span class="lg"><i class="sw {cls}"></i>{esc(label)}</span>' for cls, label in items
+    ) + "</div>"
+
+
+def chart_diverging(items, aria: str = "") -> str:
+    """items: [(label, signed_value)]. Positive bars extend right (green), negative left (red)."""
+    vals = [(_l, _finite(_v)) for _l, _v in items]
+    mx = max((abs(v) for _l, v in vals if v is not None), default=0)
+    if not vals or mx == 0:
+        return '<p class="empty-note">No data available.</p>'
+    rows = []
+    for label, v in vals:
+        v = 0.0 if v is None else v
+        w = abs(v) / mx * 100
+        pos = v >= 0
+        left = "" if pos else f'<i class="b-fill neg" style="width:{w:.1f}%"></i>'
+        right = f'<i class="b-fill pos" style="width:{w:.1f}%"></i>' if pos else ""
+        text = ("+" if pos else "-") + fmt_compact(abs(v))
+        rows.append(
+            f'<div class="dbar" title="{esc(label)}: {esc(fmt_money(v))}">'
+            f'<span class="b-label">{esc(label)}</span>'
+            f'<span class="b-track"><span class="b-half b-left">{left}</span><span class="b-half b-right">{right}</span></span>'
+            f'<span class="b-val {"pos" if pos else "neg"}">{esc(text)}</span></div>'
+        )
+    return f'<div class="chart" role="img" aria-label="{esc(aria)}">{"".join(rows)}</div>'
+
+
+def chart_pairs(items, aria: str = "") -> str:
+    """items: [(label, buy_value, sell_value)] -> two thin bars per row (green buy, red sell)."""
+    vals = [(l, _finite(b) or 0.0, _finite(s) or 0.0) for l, b, s in items]
+    mx = max((max(b, s) for _l, b, s in vals), default=0)
+    if not vals or mx == 0:
+        return '<p class="empty-note">No data available.</p>'
+    rows = []
+    for label, b, s in vals:
+        rows.append(
+            f'<div class="pbar" title="{esc(label)} - buy {esc(fmt_money(b))} / sell {esc(fmt_money(s))}">'
+            f'<span class="b-label">{esc(label)}</span><span class="p-bars">'
+            f'<span class="p-row"><span class="b-track"><i class="b-fill pos" style="width:{b / mx * 100:.1f}%"></i></span><em>{esc(fmt_compact(b))}</em></span>'
+            f'<span class="p-row"><span class="b-track"><i class="b-fill neg" style="width:{s / mx * 100:.1f}%"></i></span><em>{esc(fmt_compact(s))}</em></span>'
+            f"</span></div>"
+        )
+    return (chart_legend([("pos", "Buy value"), ("neg", "Sell value")]) +
+            f'<div class="chart" role="img" aria-label="{esc(aria)}">{"".join(rows)}</div>')
+
+
+def chart_share(items, aria: str = "", cls: str = "accent", suffix: str = "%") -> str:
+    """items: [(label, value, display_text)] -> single-series horizontal bars scaled to the max value."""
+    vals = [(l, _finite(v) or 0.0, t) for l, v, t in items]
+    mx = max((v for _l, v, _t in vals), default=0)
+    if not vals or mx <= 0:
+        return '<p class="empty-note">No data available.</p>'
+    rows = []
+    for label, v, text in vals:
+        rows.append(
+            f'<div class="sbar" title="{esc(label)}: {esc(text)}"><span class="b-label">{esc(label)}</span>'
+            f'<span class="b-track"><i class="b-fill {esc(cls)}" style="width:{v / mx * 100:.1f}%"></i></span>'
+            f'<span class="b-val">{esc(text)}</span></div>'
+        )
+    return f'<div class="chart" role="img" aria-label="{esc(aria)}">{"".join(rows)}</div>'
+
+
+# ## 5.4 Dashboard Shell — Views, Sidebar Navigation, Header
 
 
 # In[40]:
 
-def build_site_nav_html() -> str:
-    return """
-    <nav id="topnav">
-      <div class="top-inner">
-        <div class="brand">NEPSE Broker Analysis</div>
-        <div id="navlinks" class="no-print">
-        <a href="index.html">Summary</a>
-        <a href="broker.html">Broker</a>
-        <a href="tech_signal.html">Technical Signal</a>
+# One navigation system for the whole dashboard: (hash, sidebar label, view title, subtitle, icon key).
+DASHBOARD_VIEWS = [
+    ("overview", "Broker Overview", "Broker Overview",
+     "Snapshot of the latest trading date: turnover, participation and the leading brokers.", "overview"),
+    ("broker-activity", "Broker Activity & Market Concentration", "Broker Activity & Market Concentration",
+     "Net buyers and sellers, buy versus sell value, activity score and market-share concentration.", "activity"),
+    ("purchase", "Purchase Analysis", "Purchase Analysis",
+     "Top buyer brokers and the stocks they bought, with the full broker-by-stock buy detail.", "purchase"),
+    ("selling", "Selling Analysis", "Selling Analysis",
+     "Top seller brokers and the stocks they sold, with the full broker-by-stock sell detail.", "selling"),
+    ("sector", "Sector Analysis", "Sector Analysis",
+     "Where broker buy and sell value was concentrated, by sector.", "sector"),
+    ("historical-analysis", "Broker Historical Analysis", "Broker Historical Analysis",
+     "Rolling 1D / 3D / 7D broker and stock activity over the most recent available trading dates.", "historical"),
+    ("scanner", "Stock / Script Broker Scanner", "Stock / Script Broker Scanner",
+     "Pick any stock traded on the latest date to see which brokers drove its turnover.", "scanner"),
+    ("intelligence", "Broker Intelligence", "Broker Intelligence",
+     "Observations generated from the report's own calculations, grouped by theme.", "intelligence"),
+    ("methodology", "Methodology & Data Validation", "Methodology & Data Validation",
+     "How the figures are built, what was checked, and the limits of the data.", "methodology"),
+]
 
-        </div>
-        <div class="navtools no-print">
-          <button class="icon-btn" id="themeToggle" title="Toggle dark / light mode" aria-label="Toggle dark / light mode">&#9790;</button>
-          <button class="icon-btn" id="menuToggle" title="Menu">&#9776;</button>
-        </div>
+# Old in-page anchors (and shorthand) that should still land on the right view.
+LEGACY_VIEW_ALIASES = {
+    "concentration": "broker-activity",
+    "purchase-matrix": "purchase",
+    "selling-matrix": "selling",
+    "sector-analysis": "sector",
+    "insights": "intelligence",
+    "historical": "historical-analysis",
+    "script-scanner": "scanner",
+    "methodology-validation": "methodology",
+}
+
+# Links to the sibling reports in the same site (unchanged from the previous top navigation).
+# Shared site navigation: (relative href, label, icon key). Identical on all three reports; relative
+# URLs because index.html, broker.html and tech_signal.html live in the same directory.
+EXTERNAL_REPORT_LINKS = [
+    ("index.html", "Market Summary", "site-summary"),
+    ("broker.html", "Broker Analysis", "site-broker"),
+    ("tech_signal.html", "Technical Analysis", "site-technical"),
+]
+
+NAV_ICONS = {
+    "overview": '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+    "activity": '<polyline points="3 12 7 12 10 4 14 20 17 12 21 12"/>',
+    "purchase": '<line x1="7" y1="17" x2="17" y2="7"/><polyline points="8 7 17 7 17 16"/>',
+    "selling": '<line x1="7" y1="7" x2="17" y2="17"/><polyline points="17 8 17 17 8 17"/>',
+    "sector": '<path d="M21 12A9 9 0 1 1 12 3v9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/>',
+    "historical": '<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/>',
+    "scanner": '<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.5" y2="16.5"/>',
+    "intelligence": '<path d="M9 18h6"/><path d="M10 21h4"/><path d="M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0 0 12 3z"/>',
+    "methodology": '<path d="M6 3h9l4 4v14H6z"/><polyline points="15 3 15 7 19 7"/><line x1="9" y1="12" x2="16" y2="12"/><line x1="9" y1="16" x2="16" y2="16"/>',
+    "site-summary": '<path d="M3 3v18h18"/><polyline points="7 14 11 10 14 13 20 7"/>',
+    "site-broker": '<path d="M3 21h18"/><path d="M5 21V10"/><path d="M12 21V4"/><path d="M19 21v-8"/>',
+    "site-technical": '<polyline points="3 17 8 11 12 14 17 7 21 10"/><line x1="3" y1="21" x2="21" y2="21"/>',
+    "menu": '<line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/>',
+}
+
+
+def _icon(key: str, cls: str = "ni-icon") -> str:
+    return (
+        f'<svg class="{cls}" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" '
+        f'stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
+        f"{NAV_ICONS[key]}</svg>"
+    )
+
+
+def build_subnav_html() -> str:
+    """The sidebar's list of dashboard views — the single navigation system (hash based)."""
+    items = "".join(
+        f'<a class="nav-item" href="#{h}" data-view="{h}">{_icon(icon)}<span class="nav-label">{esc(label)}</span></a>'
+        for h, label, _title, _desc, icon in DASHBOARD_VIEWS
+    )
+    return f'<nav class="sb-nav" aria-label="Dashboard views">{items}</nav>'
+
+
+def build_site_nav_html() -> str:
+    page_links = []
+    for href, label, icon in EXTERNAL_REPORT_LINKS:
+        is_active = (href == ACTIVE_PAGE_HREF)
+        cls = "nav-item site-link active" if is_active else "nav-item site-link"
+        current = ' aria-current="page"' if is_active else ""
+        page_links.append(
+            f'<a class="{cls}" href="{esc(href)}"{current}>{_icon(icon)}'
+            f'<span class="nav-label">{esc(label)}</span></a>'
+        )
+    pages = "".join(page_links)
+    return f"""
+    <aside class="sidebar" id="sidebar" aria-label="Primary navigation">
+      <div class="sb-brand">
+        <span class="sb-logo" aria-hidden="true">NMI</span>
+        <div><div class="sb-title">{esc(SITE_NAME)}</div><div class="sb-sub">{esc(SITE_SUBTITLE)}</div></div>
       </div>
-    </nav>
+      <div class="sb-section sb-section-first">Reports</div>
+      <nav class="sb-nav sb-pages" aria-label="Reports">{pages}</nav>
+      <div class="sb-section">{esc(PAGE_NAME)} views</div>
+      {build_subnav_html()}
+    </aside>
+    <div class="scrim" id="scrim"></div>
     """
 
 
 def build_header_html(latest_date, generated_at) -> str:
+    latest = pd.Timestamp(latest_date).strftime("%Y-%m-%d")
+    generated = pd.Timestamp(generated_at).strftime("%Y-%m-%d %I:%M %p")
     return f"""
-    <header class="report-header">
-      <div class="header-main">
-        <h1>NEPSE Broker Analysis</h1>
-        <div class="header-meta">
-          <span><strong>Latest Trading Date:</strong> {esc(pd.Timestamp(latest_date).strftime('%Y-%m-%d'))}</span>
-          <span><strong>Report Generated:</strong> {esc(pd.Timestamp(generated_at).strftime('%Y-%m-%d %I:%M %p'))} NPT</span>
-        </div>
+    <header class="topbar">
+      <button type="button" class="icon-btn" id="menuToggle" aria-controls="sidebar" aria-expanded="false"
+              aria-label="Open navigation menu" title="Menu">{_icon("menu", "btn-icon")}</button>
+      <div class="tb-title">
+        <span class="tb-app">{esc(SITE_NAME)} &middot; {esc(PAGE_NAME)}</span>
+        <span class="tb-view" id="currentViewTitle">Broker Overview</span>
       </div>
-      <p class="methodology-note">
-        Built entirely from NEPSE floorsheet transaction data using pandas. Every broker figure reflects
-        broker-side transaction activity (buy or sell execution), not confirmed investment holdings or intent.
-        Rolling-period figures use the most recent available <em>trading</em> dates, not calendar days.
-      </p>
+      <div class="tb-meta">
+        <span class="chip"><b>Latest trading date</b><span>{esc(latest)}</span></span>
+        <span class="chip chip-soft"><b>Generated</b><span>{esc(generated)} NPT</span></span>
+      </div>
+      <button type="button" class="icon-btn" id="themeToggle" title="Toggle dark / light mode"
+              aria-label="Toggle dark / light mode">&#9790;</button>
     </header>
     """
 
 
-def kpi_card(label, value, sub=None) -> str:
+def view_wrap(view_id: str, body_html: str) -> str:
+    """Wrap a view's content. Every view starts hidden; REPORT_JS shows exactly one at a time."""
+    meta = {h: (title, desc) for h, _label, title, desc, _icon_key in DASHBOARD_VIEWS}
+    title, desc = meta[view_id]
+    return (
+        f'<section class="view" id="view-{view_id}" data-view="{view_id}" data-title="{esc(title)}" '
+        f'aria-labelledby="title-{view_id}" hidden>'
+        f'<div class="view-head"><h1 id="title-{view_id}">{esc(title)}</h1><p>{esc(desc)}</p></div>'
+        f"{body_html}</section>"
+    )
+
+
+def card(title: str, body: str, note: str = "", cls: str = "", head_extra: str = "") -> str:
+    """Generic card. `title`, `note` and `head_extra` are trusted markup written in this file."""
+    head = f'<div class="card-head"><h2>{title}</h2>{head_extra}</div>' if title else ""
+    note_html = f'<p class="section-note">{note}</p>' if note else ""
+    return f'<section class="card {cls}">{head}{note_html}{body}</section>'
+
+
+def kpi_card(label, value, sub=None, tone=None) -> str:
     if sub is None:
         subs = []
     elif isinstance(sub, (list, tuple)):
@@ -2221,32 +2506,115 @@ def kpi_card(label, value, sub=None) -> str:
     else:
         subs = [sub]
     sub_html = "".join(f'<div class="kpi-sub">{esc(s)}</div>' for s in subs)
+    tone_cls = f" tone-{tone}" if tone else ""
     return (
-        f'<div class="kpi-card"><div class="kpi-label">{esc(label)}</div>'
+        f'<div class="kpi-card{tone_cls}"><div class="kpi-label">{esc(label)}</div>'
         f'<div class="kpi-value">{value}</div>{sub_html}</div>'
     )
 
 
 def build_kpi_section(validation_row: dict, top_buyer_row: dict, top_seller_row: dict,
-                       top_active_row: dict, combined_top10_share: float) -> str:
-    cards = [
-        kpi_card("Total Trading Value", fmt_money(validation_row.get("total_traded_value"))),
+                       top_active_row: dict, combined_top10_share: float,
+                       latest_date=None, generated_at=None) -> str:
+    cards = []
+    if latest_date is not None:
+        cards.append(kpi_card("Latest Trading Date", esc(pd.Timestamp(latest_date).strftime("%Y-%m-%d"))))
+    if generated_at is not None:
+        cards.append(kpi_card("Report Generated", esc(pd.Timestamp(generated_at).strftime("%Y-%m-%d %I:%M %p")),
+                              sub="Nepal time (Asia/Kathmandu)"))
+    cards += [
         kpi_card("Total Transactions", fmt_int(validation_row.get("total_transactions"))),
+        kpi_card("Total Traded Quantity", fmt_int(validation_row.get("total_traded_quantity"))),
+        kpi_card("Total Traded Value", fmt_money(validation_row.get("total_traded_value"))),
         kpi_card("Active Brokers", fmt_int(validation_row.get("active_brokers"))),
         kpi_card("Active Stocks", fmt_int(validation_row.get("active_stocks"))),
-        kpi_card("Top Net Buyer", fmt_broker_id(top_buyer_row.get("Broker")),
-                  sub=[f"Buy {fmt_money(top_buyer_row.get('Buy Value'))}",
-                       f"Sell {fmt_money(top_buyer_row.get('Sell Value'))}",
-                       f"Net {fmt_money(top_buyer_row.get('Net Value'))}"]),
-        kpi_card("Top Net Seller", fmt_broker_id(top_seller_row.get("Broker")),
-                  sub=[f"Buy {fmt_money(top_seller_row.get('Buy Value'))}",
-                       f"Sell {fmt_money(top_seller_row.get('Sell Value'))}",
-                       f"Net {fmt_money(top_seller_row.get('Net Value'))}"]),
+        kpi_card("Active Sectors", fmt_int(validation_row.get("active_sectors"))),
+        kpi_card("Top Net Buyer", fmt_broker_id(top_buyer_row.get("Broker")), tone="pos",
+                 sub=[f"Buy {fmt_money(top_buyer_row.get('Buy Value'))}",
+                      f"Sell {fmt_money(top_buyer_row.get('Sell Value'))}",
+                      f"Net {fmt_money(top_buyer_row.get('Net Value'))}"]),
+        kpi_card("Top Net Seller", fmt_broker_id(top_seller_row.get("Broker")), tone="neg",
+                 sub=[f"Buy {fmt_money(top_seller_row.get('Buy Value'))}",
+                      f"Sell {fmt_money(top_seller_row.get('Sell Value'))}",
+                      f"Net {fmt_money(top_seller_row.get('Net Value'))}"]),
         kpi_card("Most Active Broker", fmt_broker_id(top_active_row.get("broker")),
-                  sub=fmt_money(top_active_row.get("total_trading_value"))),
-        kpi_card("Broker Concentration", fmt_pct(combined_top10_share), sub="Top 10 brokers, combined market share"),
+                 sub=fmt_money(top_active_row.get("total_trading_value"))),
+        kpi_card("Top-10 Broker Market Share", fmt_pct(combined_top10_share),
+                 sub="Combined share of the 10 most active brokers"),
     ]
-    return '<section class="kpi-grid">' + "".join(cards) + "</section>"
+    return '<div class="kpi-grid">' + "".join(cards) + "</div>"
+
+
+def _broker_label(value) -> str:
+    return fmt_broker_id(value)
+
+
+def build_overview_section(vrow: dict, top_buyer_row: dict, top_seller_row: dict, top_active_row: dict,
+                            combined_top10_share: float, top_10_buyer_brokers: pd.DataFrame,
+                            top_10_seller_brokers: pd.DataFrame, top_10_broker_concentration: pd.DataFrame,
+                            latest_date, generated_at) -> str:
+    kpis = build_kpi_section(vrow, top_buyer_row, top_seller_row, top_active_row, combined_top10_share,
+                             latest_date=latest_date, generated_at=generated_at)
+
+    # Short narrative — only numbers that already exist in the report, in neutral wording.
+    summary = (
+        f"On <strong>{esc(pd.Timestamp(latest_date).strftime('%Y-%m-%d'))}</strong>, "
+        f"<strong>{fmt_int(vrow.get('active_brokers'))}</strong> brokers were active across "
+        f"<strong>{fmt_int(vrow.get('active_stocks'))}</strong> stocks in "
+        f"<strong>{fmt_int(vrow.get('active_sectors'))}</strong> sectors, recording "
+        f"<strong>{fmt_int(vrow.get('total_transactions'))}</strong> transactions with a total traded value of "
+        f"<strong>{fmt_money(vrow.get('total_traded_value'))}</strong> "
+        f"({fmt_int(vrow.get('total_traded_quantity'))} units). "
+        f"{fmt_broker_id(top_buyer_row.get('Broker'))} shows the largest broker net buying activity "
+        f"(net {fmt_money(top_buyer_row.get('Net Value'))}) and "
+        f"{fmt_broker_id(top_seller_row.get('Broker'))} the largest broker net selling activity "
+        f"(net {fmt_money(top_seller_row.get('Net Value'))}). "
+        f"{fmt_broker_id(top_active_row.get('broker'))} was the most active broker by turnover, and the ten most "
+        f"active brokers together hold a combined market share of <strong>{fmt_pct(combined_top10_share)}</strong>."
+    )
+    summary_card = card("Trading Activity Summary", f'<p class="lead">{summary}</p>',
+                        note="Describes observed broker transaction activity only &mdash; not investment intent or "
+                             "a forecast of future prices.")
+
+    share_items = [
+        (_broker_label(r["Broker"]), r["Market Share %"], fmt_pct(r["Market Share %"]))
+        for r in df_rows(top_10_broker_concentration)
+    ]
+    share_card = card(
+        "Top-10 Broker Market Share",
+        chart_share(share_items, aria="Market share of the ten most active brokers"),
+        note="Market share = broker buy value + sell value &divide; total traded value (see Methodology).",
+    )
+
+    mini_cols = [
+        ("Broker", "Broker", _broker_label),
+        ("Net Value", "Net Value", net_badge),
+        ("Buy Value", "Buy Value", fmt_money),
+        ("Sell Value", "Sell Value", fmt_money),
+    ]
+    buyers_card = card("Leading Net Buying Activity (Top 5)",
+                       render_table(df_rows(top_10_buyer_brokers.head(5)), mini_cols))
+    sellers_card = card("Leading Net Selling Activity (Top 5)",
+                        render_table(df_rows(top_10_seller_brokers.head(5)), mini_cols))
+
+    tiles = "".join(
+        f'<a class="tile" href="#{h}" data-view="{h}">{_icon(icon, "tile-icon")}'
+        f'<span class="tile-title">{esc(title)}</span><span class="tile-desc">{esc(desc)}</span></a>'
+        for h, _label, title, desc, icon in DASHBOARD_VIEWS if h != "overview"
+    )
+
+    note = (
+        '<div class="notice info" role="note">Built entirely from NEPSE floorsheet transaction data using pandas. '
+        "Every broker figure reflects broker-side transaction activity (buy or sell execution), not confirmed "
+        "investment holdings or intent. Rolling-period figures use the most recent available <em>trading</em> "
+        "dates, not calendar days.</div>"
+    )
+    return (
+        kpis + summary_card
+        + f'<div class="grid-2">{share_card}<div class="stack">{buyers_card}{sellers_card}</div></div>'
+        + card("Explore the Dashboard", f'<div class="tiles">{tiles}</div>')
+        + note
+    )
 
 
 # ## 5.5 Broker Market Activity (Top 10 Net Buyers / Sellers)
@@ -2285,23 +2653,46 @@ def build_broker_activity_section(top_10_net_buyers: pd.DataFrame, top_10_net_se
         sortable_keys=("Buy Value", "Sell Value"),
     )
 
-    return f"""
-    <section id="broker-activity" class="report-section">
-      <h2>Broker Market Activity</h2>
-      <div class="stacked-rows">
-        <div>
-          <h3>Top 10 Net Buyers</h3>
-          <p class="section-note">Click Buy Value or Sell Value to sort. Table scrolls horizontally and vertically on smaller screens.</p>
-          <div class="activity-scroll-wrap">{buyers_html}</div>
-        </div>
-        <div>
-          <h3>Top 10 Net Sellers</h3>
-          <p class="section-note">Click Buy Value or Sell Value to sort. Table scrolls horizontally and vertically on smaller screens.</p>
-          <div class="activity-scroll-wrap">{sellers_html}</div>
-        </div>
-      </div>
-    </section>
-    """
+    buyers_chart = chart_diverging(
+        [(_broker_label(r["Broker"]), r["Net Value"]) for r in df_rows(top_10_net_buyers)],
+        aria="Net value of the ten brokers with the largest net buying activity",
+    )
+    sellers_chart = chart_diverging(
+        [(_broker_label(r["Broker"]), r["Net Value"]) for r in df_rows(top_10_net_sellers)],
+        aria="Net value of the ten brokers with the largest net selling activity",
+    )
+
+    note = "Click Buy Value or Sell Value to sort. Tables scroll on smaller screens."
+    return (
+        '<div class="grid-2">'
+        + card("Net Buying Activity &mdash; Top 10 Brokers", buyers_chart, note="Net value = buy value &minus; sell value.")
+        + card("Net Selling Activity &mdash; Top 10 Brokers", sellers_chart, note="Net value = buy value &minus; sell value.")
+        + "</div>"
+        + card("Top 10 Net Buyers", buyers_html, note=note)
+        + card("Top 10 Net Sellers", sellers_html, note=note)
+    )
+
+
+def build_activity_score_section(broker_activity_score: pd.DataFrame, top_n: int = 10) -> str:
+    rows = df_rows(broker_activity_score.head(top_n))
+    for i, r in enumerate(rows, start=1):
+        r["_rank"] = i
+    cols = [
+        ("_rank", "Rank", fmt_int),
+        ("broker", "Broker", _broker_label),
+        ("activity_score", "Activity Score", score_bar),
+        ("activity_type", "Activity Type", activity_badge),
+        ("total_trading_value", "Total Trading Value", fmt_money),
+        ("net_value", "Net Value", net_badge),
+        ("total_transactions", "Transactions", fmt_int),
+        ("unique_stocks_traded", "Stocks Traded", fmt_int),
+    ]
+    return card(
+        "Broker Activity Score &mdash; Top 10",
+        render_table(rows, cols, table_id="activityScoreTable"),
+        note="The score (0&ndash;100) measures how <em>active</em> a broker was &mdash; trading value, transaction "
+             "count, stocks covered and net-value size. The activity type describes net flow direction only.",
+    )
 
 
 # ## 5.6 Purchase & Selling Matrix Sections
@@ -2316,9 +2707,9 @@ def build_matrix_table_html(matrix_df: pd.DataFrame) -> str:
     for idx, row in matrix_df.iterrows():
         cells = "".join(f"<td>{esc(row[c]) if row[c] else '&mdash;'}</td>" for c in cols)
         body.append(f"<tr><td>{esc(idx)}</td>{cells}</tr>")
-    return (
-        f'<div class="table-wrap matrix-wrap"><table class="data-table matrix-table">'
-        f"<thead>{thead}</thead><tbody>{''.join(body)}</tbody></table></div>"
+    return _table_wrap(
+        f'<table class="data-table matrix-table"><thead>{thead}</thead><tbody>{"".join(body)}</tbody></table>',
+        "matrix-wrap",
     )
 
 
@@ -2341,54 +2732,70 @@ def build_detail_table(detail_df: pd.DataFrame, broker_ids: list, value_col: str
     return render_expandable_table(df_rows(subset), cols, table_id=table_id, initial_rows=10)
 
 
-def build_purchase_matrix_section(top_buyer_stock_matrix: pd.DataFrame, broker_stock_buy_detail: pd.DataFrame,
-                                   top_10_buyer_ids_by_net_value: list) -> str:
-    matrix_html = build_matrix_table_html(top_buyer_stock_matrix)
+def _side_analysis_view(side: str, broker_display: pd.DataFrame, stock_matrix: pd.DataFrame,
+                        detail_df: pd.DataFrame, broker_ids: list) -> str:
+    """Shared layout for the Purchase and Selling views so they stay visually consistent."""
+    buy = side == "buy"
+    value_col, qty_col = ("Buy Value", "Buy Quantity") if buy else ("Sell Value", "Sell Quantity")
+    rate_col = "Average Buy Rate" if buy else "Average Sell Rate"
+    pct_col = "Percentage of Broker Buying" if buy else "Percentage of Broker Selling"
+    word, verb, tone = ("buyer", "purchased", "pos") if buy else ("seller", "sold", "neg")
+    prefix = "buy" if buy else "sell"
+
+    ranking_note = (
+        "Ranked by Net Value (Buy Value &minus; Sell Value)" + ("." if buy else ", most negative first.")
+    )
+    summary_cols = [
+        ("Rank", "Rank", None),
+        ("Broker", "Broker", _broker_label),
+        ("Buy Value", "Buy Value", fmt_money),
+        ("Sell Value", "Sell Value", fmt_money),
+        ("Net Value", "Net Value", net_badge),
+        ("Buy Quantity", "Buy Qty", fmt_int),
+        ("Sell Quantity", "Sell Qty", fmt_int),
+        ("Transactions", "Transactions", fmt_int),
+        ("Stocks Traded", "Stocks", fmt_int),
+        ("Sectors Traded", "Sectors", fmt_int),
+    ]
+    summary_rows = df_rows(broker_display)
+    chart = chart_share(
+        [(_broker_label(r["Broker"]), r[value_col], fmt_compact(r[value_col])) for r in summary_rows],
+        aria=f"{value_col} of the top ten {word} brokers", cls=tone, suffix="",
+    )
+
+    matrix_html = build_matrix_table_html(stock_matrix)
     detail_html = build_detail_table(
-        broker_stock_buy_detail, top_10_buyer_ids_by_net_value,
-        "Buy Value", "Buy Quantity", "Average Buy Rate", "Percentage of Broker Buying",
-        table_id="buyDetailTable",
+        detail_df, broker_ids, value_col, qty_col, rate_col, pct_col, table_id=f"{prefix}DetailTable",
     )
-    search_html = build_search_box(
-        "buyDetailSearch", ["buyDetailTable"], [0, 1], "Search by broker or script...",
+    search_html = build_search_box(f"{prefix}DetailSearch", [f"{prefix}DetailTable"], [0, 1],
+                                   "Search by broker or script...")
+    return (
+        '<div class="grid-2">'
+        + card(f"Top {word.title()} Brokers", render_table(summary_rows, summary_cols, table_id=f"top{word.title()}sTable"),
+               note=ranking_note)
+        + card(f"{value_col} by Broker", chart, note="Values in Rs.; hover a bar for the exact amount.")
+        + "</div>"
+        + card(f"Top 10 Broker {'Purchase' if buy else 'Selling'} Matrix", matrix_html,
+               note=f"Columns are the top 10 {word} brokers, ordered by Net Value; each column lists that broker's "
+                    f"top 10 {verb} stocks by {value_col.lower()}.")
+        + card(f"Detailed Broker-Stock {'Buy' if buy else 'Sell'}-Side Breakdown", search_html + detail_html,
+               note=f"{qty_col}, {value_col.lower()}, {rate_col.lower()}, transaction count and each stock's share of "
+                    f"the broker's total {'buying' if buy else 'selling'}. Ordered by quantity within each broker.")
     )
-    return f"""
-    <section id="purchase-matrix" class="report-section">
-      <h2>Top 10 Broker Purchase Matrix</h2>
-      <p class="section-note">Columns are the top 10 buyer brokers, ordered by Net Value (Buy Value &minus; Sell Value); each column lists that broker's top 10 purchased stocks by buy value.</p>
-      {matrix_html}
-      <details class="expand-block">
-        <summary>Show detailed buy-side breakdown</summary>
-        {search_html}
-        {detail_html}
-      </details>
-    </section>
-    """
+
+
+def build_purchase_matrix_section(top_buyer_stock_matrix: pd.DataFrame, broker_stock_buy_detail: pd.DataFrame,
+                                   top_10_buyer_ids_by_net_value: list,
+                                   top_10_buyer_brokers: pd.DataFrame = None) -> str:
+    return _side_analysis_view("buy", top_10_buyer_brokers, top_buyer_stock_matrix,
+                               broker_stock_buy_detail, top_10_buyer_ids_by_net_value)
 
 
 def build_selling_matrix_section(top_seller_stock_matrix: pd.DataFrame, broker_stock_sell_detail: pd.DataFrame,
-                                  top_10_seller_ids_by_net_value: list) -> str:
-    matrix_html = build_matrix_table_html(top_seller_stock_matrix)
-    detail_html = build_detail_table(
-        broker_stock_sell_detail, top_10_seller_ids_by_net_value,
-        "Sell Value", "Sell Quantity", "Average Sell Rate", "Percentage of Broker Selling",
-        table_id="sellDetailTable",
-    )
-    search_html = build_search_box(
-        "sellDetailSearch", ["sellDetailTable"], [0, 1], "Search by broker or script...",
-    )
-    return f"""
-    <section id="selling-matrix" class="report-section">
-      <h2>Top 10 Broker Selling Matrix</h2>
-      <p class="section-note">Columns are the top 10 seller brokers, ordered by Net Value (Buy Value &minus; Sell Value, most negative first); each column lists that broker's top 10 sold stocks by sell value.</p>
-      {matrix_html}
-      <details class="expand-block">
-        <summary>Show detailed sell-side breakdown</summary>
-        {search_html}
-        {detail_html}
-      </details>
-    </section>
-    """
+                                  top_10_seller_ids_by_net_value: list,
+                                  top_10_seller_brokers: pd.DataFrame = None) -> str:
+    return _side_analysis_view("sell", top_10_seller_brokers, top_seller_stock_matrix,
+                               broker_stock_sell_detail, top_10_seller_ids_by_net_value)
 
 
 # ## 5.7 Broker Sector Analysis Section
@@ -2396,7 +2803,16 @@ def build_selling_matrix_section(top_seller_stock_matrix: pd.DataFrame, broker_s
 
 # In[43]:
 
-def build_sector_section(top_buyer_sector_analysis: pd.DataFrame, top_seller_sector_analysis: pd.DataFrame) -> str:
+def _sector_totals(broker_sector_summary: pd.DataFrame) -> pd.DataFrame:
+    """Sector-level sums of the existing broker x sector figures (presentation aggregation only)."""
+    grp = broker_sector_summary.groupby("sector")
+    totals = grp[["buy_value", "sell_value", "net_value", "buy_quantity", "sell_quantity"]].sum()
+    totals["active_brokers"] = grp["broker"].nunique()
+    return totals.reset_index().sort_values("net_value", ascending=False).reset_index(drop=True)
+
+
+def build_sector_section(top_buyer_sector_analysis: pd.DataFrame, top_seller_sector_analysis: pd.DataFrame,
+                          broker_sector_summary: pd.DataFrame = None) -> str:
     cols = [
         ("broker", "Broker", lambda v: f"Broker {esc(v)}"),
         ("sector", "Sector", None),
@@ -2405,27 +2821,57 @@ def build_sector_section(top_buyer_sector_analysis: pd.DataFrame, top_seller_sec
         ("net_value", "Net Value", net_badge),
         ("buy_quantity", "Buy Qty", fmt_int),
         ("sell_quantity", "Sell Qty", fmt_int),
+        ("number_of_stocks", "Stocks", fmt_int),
     ]
+    parts = []
+    if broker_sector_summary is not None and len(broker_sector_summary):
+        totals = _sector_totals(broker_sector_summary)
+        total_cols = [
+            ("sector", "Sector", None),
+            ("buy_value", "Buy Value", fmt_money),
+            ("sell_value", "Sell Value", fmt_money),
+            ("net_value", "Net Value", net_badge),
+            ("buy_quantity", "Buy Qty", fmt_int),
+            ("sell_quantity", "Sell Qty", fmt_int),
+            ("active_brokers", "Active Brokers", fmt_int),
+        ]
+        chart = chart_diverging([(r["sector"], r["net_value"]) for r in df_rows(totals)],
+                                aria="Net broker value by sector")
+        parts.append(
+            '<div class="grid-2">'
+            + card("Net Broker Value by Sector", chart,
+                   note="Sum of every broker's net value (buy &minus; sell) within each sector.")
+            + card("Sector Totals", render_table(df_rows(totals), total_cols, table_id="sectorTotalsTable"),
+                   note="All brokers combined. Sector totals sum the broker-by-sector rows below.")
+            + "</div>"
+        )
+
+    search_html = build_search_box(
+        "sectorBrokerSearch", ["sectorBuyerTable", "sectorSellerTable"], [0], "Search by broker name...",
+    )
     buyer_html = render_expandable_table(
         df_rows(top_buyer_sector_analysis), cols, table_id="sectorBuyerTable", initial_rows=10
     )
     seller_html = render_expandable_table(
         df_rows(top_seller_sector_analysis), cols, table_id="sectorSellerTable", initial_rows=10
     )
-    search_html = build_search_box(
-        "sectorBrokerSearch", ["sectorBuyerTable", "sectorSellerTable"], [0], "Search by broker name...",
-    )
-    return f"""
-    <section id="sector-analysis" class="report-section">
-      <h2>Broker Sector Analysis</h2>
-      <p class="section-note">Where the top buyer and seller brokers were accumulating or distributing, by sector.</p>
-      {search_html}
-      <div class="stacked-rows">
-        <div><h3>Top Buyer Brokers &mdash; Sector Breakdown</h3>{buyer_html}</div>
-        <div><h3>Top Seller Brokers &mdash; Sector Breakdown</h3>{seller_html}</div>
-      </div>
-    </section>
-    """
+    parts.append(card("Top Broker Sector Analysis", search_html,
+                      note="Where the top buyer and seller brokers were accumulating or distributing, by sector. "
+                           "The search box filters both tables."))
+    parts.append('<div class="grid-2 grid-wide">'
+                 + card("Top Buyer Brokers &mdash; Sector Breakdown", buyer_html)
+                 + card("Top Seller Brokers &mdash; Sector Breakdown", seller_html) + "</div>")
+
+    if broker_sector_summary is not None and len(broker_sector_summary):
+        all_search = build_search_box(
+            "sectorAllSearch", ["sectorAllTable"], [0, 1], "Search by broker or sector...",
+        )
+        all_html = render_expandable_table(
+            df_rows(broker_sector_summary), cols, table_id="sectorAllTable", initial_rows=10
+        )
+        parts.append(card("Broker Activity by Sector &mdash; All Brokers", all_search + all_html,
+                          note="Every broker-by-sector combination active on the latest trading date."))
+    return "".join(parts)
 
 
 # ## 5.8 Broker Concentration Section
@@ -2433,24 +2879,38 @@ def build_sector_section(top_buyer_sector_analysis: pd.DataFrame, top_seller_sec
 
 # In[44]:
 
-def build_concentration_section(top_10_broker_concentration: pd.DataFrame, combined_top_10_share: float) -> str:
+def build_concentration_section(top_10_broker_concentration: pd.DataFrame, combined_top_10_share: float,
+                                 top_10_active_brokers: pd.DataFrame = None) -> str:
     cols = [
         ("Rank", "Rank", None),
         ("Broker", "Broker", lambda v: f"Broker {esc(v)}"),
         ("Total Trading Value", "Total Trading Value", fmt_money),
         ("Market Share %", "Market Share", fmt_pct),
     ]
-    table_html = render_table(df_rows(top_10_broker_concentration), cols)
-    return f"""
-    <section id="concentration" class="report-section">
-      <h2>Broker Concentration</h2>
-      <p class="section-note">
-        The top 10 brokers by trading value together account for
-        <strong>{fmt_pct(combined_top_10_share)}</strong> of total market turnover on the latest trading date.
-      </p>
-      {table_html}
-    </section>
-    """
+    table_html = render_table(df_rows(top_10_broker_concentration), cols, table_id="concentrationTable")
+    share_chart = chart_share(
+        [(_broker_label(r["Broker"]), r["Market Share %"], fmt_pct(r["Market Share %"]))
+         for r in df_rows(top_10_broker_concentration)],
+        aria="Market share of the ten most active brokers",
+    )
+    conc = card(
+        "Broker Market-Share Concentration",
+        f'<div class="inline-stat"><span class="is-label">Combined top-10 market share</span>'
+        f'<span class="is-value">{fmt_pct(combined_top_10_share)}</span></div>' + share_chart + table_html,
+        note="Market share = a broker's buy value + sell value &divide; total traded value, so each trade counts "
+             "once for its buyer and once for its seller. The combined figure is the sum of the ten largest "
+             "brokers' shares.",
+    )
+    if top_10_active_brokers is None:
+        return conc
+    pair = chart_pairs(
+        [(_broker_label(r["broker"]), r["buy_value"], r["sell_value"]) for r in df_rows(top_10_active_brokers)],
+        aria="Buy value versus sell value for the ten most active brokers",
+    )
+    return '<div class="grid-2">' + conc + card(
+        "Buy vs Sell Value &mdash; Most Active Brokers", pair,
+        note="The ten brokers with the highest total trading value on the latest date.",
+    ) + "</div>"
 
 
 # ## 5.9 Script Scanner — Precompute for Every Traded Stock
@@ -2661,301 +3121,805 @@ def generate_insights(cleaned_latest_floorsheet: pd.DataFrame, top_10_net_buyers
     return insights
 
 
+
+
+# ## 5.10c Historical Stock Persistence — Additive Precompute
+# Part 4's compute_stock_persistence() already defines the persistence table; the previous report just never
+# embedded it. This helper calls it unchanged for every broker and buy/sell side and stores the result under a
+# NEW "persistence" key of HISTORY_DATA (all existing keys are left exactly as precompute_history_data() made them).
+
+
+# In[46c]:
+
+def add_history_persistence(history_data: dict, broker_ids: list, period_frame: pd.DataFrame) -> dict:
+    """Attach compute_stock_persistence() results to history_data[<broker>]["persistence"].
+
+    `period_frame` must contain every trading date used by the periods (the widest rolling-period slice is
+    enough, since get_period_df() only ever selects the last N dates from whatever frame it is given)."""
+    for bid in broker_ids:
+        bid = int(bid)
+        entry = history_data.get(str(bid))
+        if entry is None:
+            continue
+        entry["persistence"] = {
+            "buy": json_safe(compute_stock_persistence(bid, "buy", period_frame)),
+            "sell": json_safe(compute_stock_persistence(bid, "sell", period_frame)),
+        }
+    return history_data
+
+
 # ## 5.11b Insight & Methodology Section Rendering
 
 
 # In[48]:
 
+# Presentation-only grouping of generate_insights() sentences. Matching is on the fixed wording of the
+# templates inside generate_insights(); anything unmatched still renders, under "Other Observations".
+INSIGHT_CATEGORIES = [
+    ("buying", "Net Buying Activity", "pos",
+     "Brokers and stocks showing the strongest buy-side transaction activity."),
+    ("selling", "Net Selling Activity", "neg",
+     "Brokers and stocks showing the strongest sell-side transaction activity."),
+    ("concentration", "Broker Concentration", "info",
+     "How much of a stock's turnover a single broker accounts for."),
+    ("sector", "Sector Activity", "info",
+     "Sectors with the strongest aggregate broker net buying or selling activity."),
+    ("history", "Historical Accumulation / Distribution", "info",
+     "Brokers whose net direction stayed the same across every rolling period."),
+    ("pattern", "Broker Activity Patterns", "info",
+     "Overall participation by brokers."),
+    ("other", "Other Observations", "info", ""),
+]
+
+_INSIGHT_RULES = [
+    ("persistent accumulation activity", "history"),
+    ("persistent distribution activity", "history"),
+    ("single-broker buying accumulation", "buying"),
+    ("single-broker distribution", "selling"),
+    ("most concentrated broker activity", "concentration"),
+    ("highest overall market participation", "pattern"),
+    ("strongest net buying activity on the latest trading date", "buying"),
+    ("strongest net selling activity on the latest trading date", "selling"),
+    ("strongest net broker buying activity", "sector"),
+    ("strongest net broker selling activity", "sector"),
+]
+
+
+def categorize_insights(insights: list) -> dict:
+    """Group the generate_insights() output by theme without altering any sentence."""
+    grouped = {key: [] for key, *_ in INSIGHT_CATEGORIES}
+    for text in insights:
+        low = str(text).lower()
+        key = next((k for needle, k in _INSIGHT_RULES if needle in low), "other")
+        grouped[key].append(text)
+    return grouped
+
+
 def build_insights_section(insights: list) -> str:
-    items = "".join(f"<li>{txt}</li>" for txt in insights)
-    return f"""
-    <section id="insights" class="report-section">
-      <h2>Broker Intelligence Summary</h2>
-      <p class="section-note">Automatically generated observations. These describe observed transaction activity only
-        &mdash; they are not price forecasts or investment recommendations.</p>
-      <ul class="insight-list">{items}</ul>
+    grouped = categorize_insights(insights)
+    blocks = []
+    for key, title, tone, desc in INSIGHT_CATEGORIES:
+        items = grouped.get(key) or []
+        if not items:
+            continue
+        li = "".join(f'<li class="insight {tone}"><span class="insight-dot" aria-hidden="true"></span>'
+                     f'<span>{txt}</span></li>' for txt in items)
+        blocks.append(card(title, f'<ul class="insight-list">{li}</ul>', note=desc, cls=f"insight-card {tone}"))
+    if not blocks:
+        blocks.append(card("Observations", '<p class="empty-note">No observations could be generated.</p>'))
+    intro = (
+        '<div class="notice info" role="note">These are automatically generated descriptions of observed broker '
+        "transaction activity. They are not statements about investor intent, price forecasts or investment "
+        f"recommendations. {len(insights)} observation{'s' if len(insights) != 1 else ''} generated from the "
+        "calculations in this report.</div>"
+    )
+    return intro + '<div class="grid-2 grid-wide">' + "".join(blocks) + "</div>"
+
+
+def build_validation_crosschecks(broker_summary: pd.DataFrame, validation_summary: pd.DataFrame) -> list:
+    """Buy-side / sell-side totals versus market totals (same test as the Part 1 cross-check, np.isclose)."""
+    vrow = validation_summary.iloc[0]
+    market_value = float(vrow["total_traded_value"])
+    market_qty = float(vrow["total_traded_quantity"])
+    rows = []
+    for label, col, market, kind in (
+        ("Sum of broker buy value", "buy_value", market_value, "money"),
+        ("Sum of broker sell value", "sell_value", market_value, "money"),
+        ("Sum of broker buy quantity", "buy_quantity", market_qty, "int"),
+        ("Sum of broker sell quantity", "sell_quantity", market_qty, "int"),
+    ):
+        total = float(broker_summary[col].sum())
+        rows.append({
+            "check": label, "kind": kind, "broker_total": total, "market_total": market,
+            "difference": total - market, "passes": bool(np.isclose(total, market)),
+        })
+    return rows
+
+
+def _humanize_key(key: str) -> str:
+    return str(key).replace("_", " ").capitalize()
+
+
+def _flatten_report(report: dict) -> list:
+    rows = []
+    for k, v in report.items():
+        if isinstance(v, dict):
+            for k2, v2 in v.items():
+                rows.append((f"{_humanize_key(k)} - {_humanize_key(k2)}", v2))
+        else:
+            rows.append((_humanize_key(k), v))
+    return rows
+
+
+def _kv_table(pairs: list, table_id: str = None) -> str:
+    body = "".join(
+        f'<tr><td class="kv-key">{esc(k)}</td><td class="num">{v}</td></tr>' for k, v in pairs
+    )
+    id_attr = f' id="{esc(table_id)}"' if table_id else ""
+    return _table_wrap(f'<table class="data-table kv-table"{id_attr}><tbody>{body}</tbody></table>')
+
+
+def _bullets(items: list) -> str:
+    return '<ul class="methodology-list">' + "".join(f"<li>{i}</li>" for i in items) + "</ul>"
+
+
+def build_methodology_section(validation_summary: pd.DataFrame = None, cleaning_report: dict = None,
+                               crosschecks: list = None) -> str:
+    n_periods = len(PERIOD_DEFINITIONS)
+    labels = "/".join(PERIOD_DEFINITIONS.keys())
+    aw = ACTIVITY_WEIGHTS
+    pw = ACCUMULATION_PERIOD_WEIGHTS
+
+    prep = _bullets([
+        "Floorsheet data is transaction-level: each row is one matched trade with a buyer broker and a seller broker.",
+        "The raw file is never modified; cleaning runs on a copy. Symbols are trimmed and upper-cased, broker and "
+        "transaction numbers are converted to whole numbers, and thousands separators are removed from quantity, "
+        "rate and amount before they are read as numbers.",
+        "Blank sectors are labelled &ldquo;Unknown&rdquo;; otherwise the sector from the source file is used.",
+        "The latest trading date is detected from the data (never hard-coded); the single-day views use only that date.",
+    ])
+    missing = _bullets([
+        "Amount missing while rate and quantity are known: amount = rate &times; quantity.",
+        "Rate missing while amount and a non-zero quantity are known: rate = amount &divide; quantity.",
+        "Quantity missing or zero while amount and a non-zero rate are known: quantity = amount &divide; rate.",
+        "Quantity and rate both missing: rate is the average of the previous and next valid rate of the <em>same "
+        "symbol</em> (never another symbol), and quantity is then amount &divide; that rate. If either neighbour is "
+        "unavailable the value is left unresolved rather than invented.",
+        "Any quantity or amount still missing is set to 0 so sums are not broken.",
+        "Rows failing critical validation (missing transaction number, symbol, buyer, seller, date, or a "
+        "non-positive quantity) are <em>flagged</em>, not removed, and remain in the calculations.",
+    ])
+    dups = _bullets([
+        "Duplicates are identified on the pair (date, transaction number), because transaction numbers repeat across days.",
+        "When the same pair appears more than once (for example after a scraper re-run), the last occurrence is kept "
+        "and earlier ones are dropped. Rows with a missing date or transaction number are not collapsed.",
+    ])
+    definitions = _bullets([
+        "<strong>Buy value / quantity</strong> of a broker: sum of amount / quantity over trades where it was the buyer. "
+        "<strong>Sell value / quantity</strong>: the same over trades where it was the seller.",
+        "<strong>Net value</strong> = buy value &minus; sell value; <strong>net quantity</strong> = buy quantity &minus; sell quantity. "
+        "Positive values describe broker net buying activity, negative values broker net selling activity.",
+        "<strong>Total trading value</strong> = buy value + sell value. Transactions = buy-side + sell-side trade count.",
+        "Average buy / sell rate in the detail tables = value &divide; quantity for that broker and stock.",
+    ])
+    share = _bullets([
+        "<strong>Market share</strong> = a broker's total trading value &divide; the market's total traded value &times; 100.",
+        "Every trade has exactly one buyer and one seller, so each trade is counted once for each side and the "
+        "shares of <em>all</em> brokers add up to 200%, not 100%. The <strong>combined top-10 share</strong> is the "
+        "sum of the ten largest brokers' shares and should be read as a participation share.",
+        "Within a single stock, <em>Broker Market Share</em> is likewise (buy + sell value) &divide; the stock's traded "
+        "value; buy share and sell share use buy value or sell value alone.",
+    ])
+    score = _bullets([
+        f"<strong>Activity score</strong> (0&ndash;100) is a weighted sum of four min-max normalised measures: "
+        f"total trading value ({aw['total_trading_value']:.0%}), transaction count ({aw['total_transactions']:.0%}), "
+        f"number of stocks traded ({aw['unique_stocks_traded']:.0%}) and absolute net value ({aw['abs_net_value']:.0%}).",
+        "It measures how <em>active</em> a broker was, not what it intends. The activity type compares net value to "
+        "total trading value: above +20% is &ldquo;broker accumulation activity&rdquo;, below &minus;20% "
+        "&ldquo;broker distribution activity&rdquo;, other positive or negative values &ldquo;broker net buying / "
+        "net selling activity&rdquo;, and exactly zero &ldquo;broker balanced activity&rdquo;.",
+        f"Stock-level <strong>balance classification</strong> uses the broker's net value as a share of the stock's traded "
+        f"value: &ge; {BALANCE_STRONG_PCT:g}% Strong Buyer, &ge; {BALANCE_MILD_PCT:g}% Buyer, "
+        f"&le; &minus;{BALANCE_MILD_PCT:g}% Seller, &le; &minus;{BALANCE_STRONG_PCT:g}% Strong Seller, otherwise Balanced.",
+    ])
+    periods = _bullets([
+        f"Rolling periods ({labels}) are counted in <strong>available trading dates</strong>, not calendar days: "
+        + ", ".join(f"{k} = the latest {v} trading date{'s' if v > 1 else ''}" for k, v in PERIOD_DEFINITIONS.items())
+        + ". Weekends and market holidays are therefore skipped automatically.",
+        "If fewer trading dates exist than a period asks for, the period is capped at the dates available.",
+    ])
+    accum = _bullets([
+        f"<strong>Accumulation score</strong>: each broker's net value in every period is min-max normalised across brokers, "
+        f"then combined with recency weights " + ", ".join(f"{k} {w:.1%}" for k, w in pw.items()) +
+        " (they sum to 100%) and scaled to 0&ndash;100.",
+        f"<strong>Persistence count</strong> = number of the {n_periods} periods in which the broker's net value is positive. "
+        "Ranking by score gives the accumulation ranking; the lowest scores form the distribution ranking.",
+        "<strong>Stock persistence</strong> (per broker) = number of periods in which the broker bought, or sold, that "
+        "stock at all.",
+    ])
+
+    vs_html = ""
+    if validation_summary is not None and len(validation_summary):
+        vr = validation_summary.iloc[0].to_dict()
+        vs_html = _kv_table([
+            ("Latest trading date", esc(vr.get("latest_trading_date"))),
+            ("Total transactions", fmt_int(vr.get("total_transactions"))),
+            ("Total traded quantity", fmt_int(vr.get("total_traded_quantity"))),
+            ("Total traded value", fmt_money(vr.get("total_traded_value"))),
+            ("Active brokers", fmt_int(vr.get("active_brokers"))),
+            ("Active stocks", fmt_int(vr.get("active_stocks"))),
+            ("Active sectors", fmt_int(vr.get("active_sectors"))),
+        ], table_id="validationSummaryTable")
+
+    cross_html = ""
+    if crosschecks:
+        cols = [
+            ("check", "Check", None),
+            ("broker_total", "Broker total", lambda v: v),
+            ("market_total", "Market total", lambda v: v),
+            ("difference", "Difference", lambda v: v),
+            ("status", "Result", lambda v: v),
+        ]
+        rows = []
+        for c in crosschecks:
+            f = fmt_money if c["kind"] == "money" else fmt_int
+            rows.append({
+                "check": c["check"], "broker_total": f(c["broker_total"]), "market_total": f(c["market_total"]),
+                "difference": f(c["difference"]),
+                "status": '<span class="badge pos">&#10003; Match</span>' if c["passes"]
+                          else '<span class="badge warn">&#9888; Mismatch</span>',
+            })
+        cross_html = render_table(rows, cols, table_id="crossCheckTable")
+        if not all(c["passes"] for c in crosschecks):
+            cross_html = ('<div class="notice warn" role="alert">At least one market-total cross-check did not match. '
+                          "Treat broker totals with caution until the cause is understood.</div>") + cross_html
+
+    clean_html = ""
+    quality_notice = ""
+    if cleaning_report:
+        pairs = []
+        for k, v in _flatten_report(cleaning_report):
+            pairs.append((k, fmt_int(v) if isinstance(v, (int, float, np.integer, np.floating)) else esc(v)))
+        clean_html = _kv_table(pairs, table_id="cleaningReportTable")
+        flagged = cleaning_report.get("rows_flagged_invalid") or 0
+        zero_q = cleaning_report.get("quantity_filled_with_zero") or 0
+        zero_a = cleaning_report.get("amount_filled_with_zero") or 0
+        if flagged or zero_q or zero_a:
+            quality_notice = (
+                '<div class="notice warn" role="note"><strong>Data-quality notice.</strong> '
+                f"{fmt_int(flagged)} row(s) were flagged as failing critical validation and "
+                f"{fmt_int(zero_q)} quantity and {fmt_int(zero_a)} amount value(s) were set to 0 after recovery steps. "
+                "Flagged and zero-filled rows are kept in the calculations; rows without a buyer or seller drop out "
+                "of the broker groupings.</div>"
+            )
+
+    limits = _bullets([
+        "Buyer/seller broker figures represent broker-side transaction (execution) activity only.",
+        "This analysis does not identify the ultimate investor behind any trade &mdash; brokers execute orders on behalf of clients.",
+        "Cumulative broker buy/sell quantities should not be interpreted as actual broker or client holdings.",
+        "Flagged rows and zero-filled values stay in the totals (see the cleaning report above); rows with a missing "
+        "buyer or seller cannot be assigned to a broker, and rows with a missing date fall outside every trading-date window.",
+        "The stock scanner covers the latest trading date only; rolling-period figures cover the last "
+        f"{max(PERIOD_DEFINITIONS.values())} available trading dates at most.",
+        "In the scanner, the broker-versus-stock table shows the 15 brokers with the largest market share of the stock, "
+        "and the balance table shows the 15 largest net values; brokers outside those lists are counted in the "
+        "stock overview but not listed.",
+    ])
+    disclaimer = _bullets([
+        "All wording in this report describes observed trading activity (&ldquo;net buying activity&rdquo;, "
+        "&ldquo;accumulation activity&rdquo;) and never predicts future price direction or guarantees investment outcomes.",
+        "Generated automatically from NEPSE floorsheet data. For informational purposes only &mdash; not investment advice.",
+    ])
+
+    return (
+        quality_notice
+        + '<div class="grid-2 grid-wide">'
+        + card("Data Preparation", prep) + card("Missing-Data Handling", missing)
+        + card("Duplicate Transaction Handling", dups) + card("Broker Buy / Sell Definitions", definitions)
+        + card("Market-Share Calculation", share) + card("Activity-Score Methodology", score)
+        + card("Historical Period Definitions", periods) + card("Accumulation / Distribution Methodology", accum)
+        + "</div>"
+        + '<div class="grid-2 grid-wide">'
+        + (card("Validation Summary", vs_html, note="Market-wide totals for the latest trading date.") if vs_html else "")
+        + (card("Market-Total Cross-Checks", cross_html,
+                note="Every trade has one buyer and one seller, so broker buy totals and sell totals must each equal the market total.")
+           if cross_html else "")
+        + "</div>"
+        + (card("Cleaning Report", clean_html, note="What the cleaning step fixed, filled, flagged or removed.") if clean_html else "")
+        + '<div class="grid-2 grid-wide">' + card("Data Limitations", limits) + card("Disclaimer", disclaimer) + "</div>"
+    )
+
+
+# ## 5.14 Historical Analysis & Scanner — HTML Shells
+
+
+# In[51]:
+
+def build_period_definitions_html() -> str:
+    """Shows the real trading dates behind each rolling period, so the periods are never mistaken for calendar days."""
+    items = []
+    for label, n in PERIOD_DEFINITIONS.items():
+        dates = get_period_dates(n)
+        used = len(dates)
+        first = pd.Timestamp(dates[0]).strftime("%Y-%m-%d")
+        last = pd.Timestamp(dates[-1]).strftime("%Y-%m-%d")
+        rng = first if used == 1 else f"{first} &rarr; {last}"
+        capped = used < n
+        warn = f'<span class="pdef-warn">capped: only {used} trading date{"s" if used != 1 else ""} available</span>' if capped else ""
+        items.append(
+            f'<div class="pdef{" is-capped" if capped else ""}"><span class="pdef-label">{esc(label)}</span>'
+            f'<span class="pdef-text">latest {n} trading date{"s" if n != 1 else ""} &middot; {used} used</span>'
+            f'<span class="pdef-range">{rng}</span>{warn}</div>'
+        )
+    return (
+        '<div class="pdefs" aria-label="Rolling period definitions">' + "".join(items) + "</div>"
+    )
+
+
+def build_historical_shell_html(rankings: dict = None) -> str:
+    period_tabs = "".join(
+        f'<button type="button" class="tab{" active" if i == 0 else ""}" data-period="{esc(label)}" '
+        f'title="{esc(label)}: latest {n} available trading date{"s" if n != 1 else ""} (not calendar days)">{esc(label)}</button>'
+        for i, (label, n) in enumerate(PERIOD_DEFINITIONS.items())
+    )
+    rankings_html = _build_rankings_panel(rankings or {})
+    body = f"""
+    {card("Rolling Trading-Date Periods", build_period_definitions_html(),
+          note="Periods are counted in <strong>available trading dates</strong>, not calendar days &mdash; weekends and market holidays are skipped.")}
+    <section class="card">
+      <div class="tabs" id="historyModeTabs" role="tablist" aria-label="Historical analysis mode">
+        <button type="button" class="tab active" data-mode="broker">Broker</button>
+        <button type="button" class="tab" data-mode="script">Script</button>
+        <button type="button" class="tab" data-mode="compare">Compare Broker &amp; Script</button>
+        <button type="button" class="tab" data-mode="rankings">Accumulation / Distribution Rankings</button>
+      </div>
+
+      <div class="control-row" id="historyBrokerControl">
+        <label for="historySelect">Select Broker</label>
+        <input type="text" id="historySelect" list="historyBrokerList" value=""
+               placeholder="e.g. Broker 12 or 12" autocomplete="off">
+        <datalist id="historyBrokerList"></datalist>
+      </div>
+      <p id="historySelectHint" class="empty-note" hidden></p>
+
+      <div class="control-row" id="historyScriptControl" hidden>
+        <label for="historyScriptSelect">Enter Stock Symbol</label>
+        <input type="text" id="historyScriptSelect" list="historyScriptList" value=""
+               placeholder="e.g. NABIL" autocomplete="off">
+        <datalist id="historyScriptList"></datalist>
+      </div>
+      <p id="historyScriptSelectHint" class="empty-note" hidden></p>
+
+      <div class="control-row" id="historyPeriodRow">
+        <span class="control-label">Period (trading dates)</span>
+        <div class="tabs tabs-pill" id="historyPeriodTabs" role="tablist" aria-label="Rolling period">{period_tabs}</div>
+      </div>
     </section>
+
+    <div id="historyPanels" class="history-panels">
+      <div id="historyBrokerPanel">
+        <div id="historyKpis" class="mini-kpis"></div>
+        <div class="grid-2">
+          <section class="card"><div class="card-head"><h2>Buy vs Sell by Period</h2></div><div id="historyChart"></div></section>
+          <section class="card"><div class="card-head"><h2>Broker &mdash; Rolling-Period Activity</h2></div>
+            <div id="historyByPeriod"></div><p id="historyAccumulationScore" class="section-note"></p></section>
+        </div>
+        <div class="grid-2 grid-wide">
+          <section class="card"><div class="card-head"><h2>Top Purchased Stocks <small>(selected period)</small></h2></div><div id="historyTopPurchased"></div></section>
+          <section class="card"><div class="card-head"><h2>Top Sold Stocks <small>(selected period)</small></h2></div><div id="historyTopSold"></div></section>
+        </div>
+        <div class="grid-2 grid-wide">
+          <section class="card"><div class="card-head"><h2>Stock Persistence &mdash; Purchased</h2></div>
+            <p class="section-note">Stocks the broker bought, and in which periods it bought them.</p><div id="historyPersistBuy"></div></section>
+          <section class="card"><div class="card-head"><h2>Stock Persistence &mdash; Sold</h2></div>
+            <p class="section-note">Stocks the broker sold, and in which periods it sold them.</p><div id="historyPersistSell"></div></section>
+        </div>
+      </div>
+
+      <div id="historyScriptPanel" hidden>
+        <section class="card"><div class="card-head"><h2>Script &mdash; Rolling-Period Activity</h2>
+          <a class="btn-link" id="historyScannerLink" href="#scanner">Open in Stock Scanner &rarr;</a></div>
+          <div id="historyScriptByPeriod"></div></section>
+        <div class="grid-2 grid-wide">
+          <section class="card"><div class="card-head"><h2>Top Buyer Brokers <small>(selected period)</small></h2></div><div id="historyScriptTopBuyers"></div></section>
+          <section class="card"><div class="card-head"><h2>Top Seller Brokers <small>(selected period)</small></h2></div><div id="historyScriptTopSellers"></div></section>
+        </div>
+      </div>
+
+      <div id="historyComparePanel" hidden>
+        <section class="card"><div class="card-head"><h2>Broker Activity in Selected Script <small>(selected period)</small></h2></div>
+          <div id="historyCompareTable"></div></section>
+      </div>
+
+      <div id="historyRankingsPanel" hidden>{rankings_html}</div>
+    </div>
     """
+    return body
 
 
-def build_methodology_section() -> str:
+def _build_rankings_panel(r: dict) -> str:
+    def table(key, table_id):
+        df = r.get(key)
+        return render_df_table(df, table_id=table_id) if df is not None else '<p class="empty-note">No data available.</p>'
+
+    labels = "/".join(PERIOD_DEFINITIONS.keys())
+    return (
+        card("Accumulation Ranking &mdash; Top 10", table("top_10_accumulation_ranking", "rankAccumulationTable"),
+             note=f"Recency-weighted, persistence-aware score across {labels} (see Methodology). "
+                  "Describes broker net buying activity only.")
+        + card("Distribution Ranking &mdash; Bottom 10", table("top_10_distribution_ranking", "rankDistributionTable"),
+               note="The ten lowest accumulation scores, i.e. the weakest and least persistent net buying activity.")
+        + '<div class="grid-2 grid-wide">'
+        + card("Top Accumulation by Net Value", table("top_accumulation_by_value", "rankAccValueTable"),
+               note="Ranked by the 7D net value; includes any broker in a period's top 10.")
+        + card("Top Accumulation by Net Quantity", table("top_accumulation_by_qty", "rankAccQtyTable"))
+        + card("Top Distribution by Net Value", table("top_distribution_by_value", "rankDistValueTable"))
+        + card("Top Distribution by Net Quantity", table("top_distribution_by_qty", "rankDistQtyTable"))
+        + "</div>"
+    )
+
+
+def build_scanner_shell_html() -> str:
     return """
-    <section id="methodology" class="report-section">
-      <h2>Methodology &amp; Disclaimer</h2>
-      <ul class="methodology-list">
-        <li>Floorsheet data is transaction-level data: each row is a single matched trade with a buyer broker and a seller broker.</li>
-        <li>Buyer/seller broker figures represent broker-side transaction (execution) activity only.</li>
-        <li>This analysis does not identify the ultimate investor behind any trade &mdash; brokers execute orders on behalf of clients.</li>
-        <li>Cumulative broker buy/sell quantities should not be interpreted as actual broker or client holdings.</li>
-        <li>Missing or invalid floorsheet values are handled during preprocessing; rows failing critical validation are excluded and reported.</li>
-        <li>Historical rolling windows (1D/3D/7D) use the most recent available <em>trading</em> dates, not calendar days, so weekends and market holidays are automatically skipped.</li>
-        <li>All wording in this report describes observed trading activity ("net buying activity", "accumulation activity") and never predicts future price direction or guarantees investment outcomes.</li>
-      </ul>
+    <section class="card">
+      <div class="control-row">
+        <label for="scannerSelect">Select Stock Symbol</label>
+        <input type="text" id="scannerSelect" list="scannerList" value="" placeholder="e.g. NABIL" autocomplete="off">
+        <datalist id="scannerList"></datalist>
+        <span class="control-hint" id="scannerCount"></span>
+      </div>
+      <p id="scannerSelectHint" class="empty-note" hidden></p>
     </section>
+    <div id="scannerBody">
+      <section class="card"><div class="card-head"><h2>Stock Overview <small>(latest trading date)</small></h2></div>
+        <div id="scannerOverview" class="mini-kpis"></div></section>
+      <div class="stack stack-gap">
+        <section class="card"><div class="card-head"><h2>Top 10 Buyer Brokers</h2></div><div id="scannerTopBuyers"></div></section>
+        <section class="card"><div class="card-head"><h2>Top 10 Seller Brokers</h2></div><div id="scannerTopSellers"></div></section>
+      </div>
+      <div class="grid-2">
+        <section class="card"><div class="card-head"><h2>Broker Dominance</h2></div>
+          <p class="section-note">Share of the stock's total traded value held by its leading buyer and seller brokers.</p>
+          <div id="scannerDominanceChart"></div><p id="scannerDominance" class="section-note"></p></section>
+        <section class="card"><div class="card-head"><h2>Broker Activity vs Stock Trading</h2></div>
+          <p class="section-note">Buy and sell value of the brokers with the largest share of this stock's turnover.</p>
+          <div id="scannerVsChart"></div></section>
+      </div>
+      <section class="card"><div class="card-head"><h2>Broker Activity vs Total Stock Trading</h2></div>
+        <p class="section-note">The 15 brokers with the largest market share of the stock (buy + sell value &divide; stock traded value).</p>
+        <div id="scannerBrokerVsStock"></div></section>
+      <section class="card"><div class="card-head"><h2>Buyer / Seller Balance &amp; Classification</h2></div>
+        <p class="section-note">The 15 largest broker net values for the stock, with the balance classification described in Methodology.</p>
+        <div id="scannerBalance"></div></section>
+    </div>
     """
 
 
 # ## 5.12 Report CSS (Embedded Stylesheet)
+# Split into small named blocks that REPORT_CSS joins in order. Colour roles: green = positive / net buying,
+# red = negative / net selling, blue = navigation and selection, amber = warnings, grey = supporting text.
 
 
 # In[49]:
 
-REPORT_CSS = """
+CSS_TOKENS = r"""
 :root {
-  --navy: #0f2540;
-  --navy-light: #16375e;
-  --heading: #0f2540;
-  --slate: #3c4a5e;
-  --bg: #f4f6f9;
-  --card-bg: #ffffff;
-  --row-alt: #fafbfd;
-  --row-hover: #eef3fa;
-  --border: #e1e6ed;
-  --green: #0f8a5f;
-  --green-bg: #e6f6ef;
-  --red: #c0392b;
-  --red-bg: #fbeae8;
-  --text: #1c2733;
-  --text-mute: #5b6b7d;
-  --accent: #1f6feb;
-  --radius: 10px;
-  --nav-h: 56px;
-  --shadow: rgba(15,37,64,0.06);
+  color-scheme: light;
+  --bg: #f3f5f9; --surface: #ffffff; --surface-2: #f6f8fb; --surface-3: #eef2f8;
+  --border: #e1e6ee; --border-strong: #c9d2e0;
+  --text: #17212f; --heading: #0e1a2b; --muted: #5a6879;
+  --accent: #2563eb; --accent-soft: #e7efff; --accent-ink: #1d4fd8;
+  --pos: #0d8a5c; --pos-bg: #e3f5ec; --neg: #c0392b; --neg-bg: #fbe8e5;
+  --warn: #95560a; --warn-bg: #fff3d9; --warn-border: #efc46f;
+  --shadow: 0 1px 2px rgba(15, 27, 45, .05), 0 1px 3px rgba(15, 27, 45, .04);
+  --radius: 10px; --sb-w: 272px; --top-h: 56px;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
 }
 :root[data-theme="dark"] {
-  --navy: #22304A;
-  --navy-light: #7FB3E8;
-  --heading: #FFFFFF;
-  --slate: #93A1B8;
-  --bg: #0B1220;
-  --card-bg: #111A2B;
-  --row-alt: #0F1729;
-  --row-hover: #0F1729;
-  --border: #22304A;
-  --green: #3DDC84;
-  --green-bg: #0F2A1E;
-  --red: #FF6B6B;
-  --red-bg: #2C1414;
-  --text: #FFFFFF;
-  --text-mute: #93A1B8;
-  --accent: #5B9BD5;
-  --shadow: rgba(0,0,0,0.4);
-}
-* { box-sizing: border-box; }
-body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  font-size: 14px;
-  line-height: 1.5;
-  transition: background .15s, color .15s;
-}
-.container { max-width: 1320px; margin: 0 auto; padding: 24px 20px 80px; }
-
-#topnav {
-  position: sticky; top: 0; z-index: 110; background: var(--card-bg);
-  border-bottom: 1px solid var(--border); height: var(--nav-h); transition: background .15s;
-}
-#topnav .top-inner {
-  max-width: 1320px; margin: 0 auto; padding: 0 20px;
-  display: flex; align-items: center; justify-content: space-between; height: 100%; gap: 16px;
-}
-.brand { font-weight: 800; font-size: 15px; letter-spacing: .2px; color: var(--heading); white-space: nowrap; }
-#navlinks { display: flex; gap: 2px; }
-#navlinks a {
-  white-space: nowrap; padding: 8px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 600;
-  color: var(--slate); text-decoration: none; transition: .15s;
-}
-#navlinks a:hover, #navlinks a.active { background: var(--bg); color: var(--heading); }
-.navtools { display: flex; align-items: center; gap: 8px; }
-.icon-btn {
-  border: 1px solid var(--border); background: var(--bg); color: var(--heading);
-  width: 34px; height: 34px; border-radius: 8px; display: flex; align-items: center; justify-content: center;
-  cursor: pointer; font-size: 15px;
-}
-.icon-btn:hover { border-color: var(--accent); }
-#menuToggle { display: none; }
-@media (max-width: 860px) {
-  #navlinks {
-    display: none; position: absolute; top: var(--nav-h); left: 0; right: 0; background: var(--card-bg);
-    flex-direction: column; border-bottom: 1px solid var(--border); padding: 8px; max-height: 70vh; overflow-y: auto;
-  }
-  #navlinks.open { display: flex; }
-  #menuToggle { display: flex; }
-}
-
-.report-header {
-  background: var(--card-bg);
-  border: 1px solid var(--border);
-  color: var(--text);
-  border-radius: var(--radius);
-  padding: 28px 32px;
-  margin-bottom: 20px;
-}
-.report-header h1 { margin: 0 0 8px; font-size: 26px; font-weight: 700; letter-spacing: .2px; color: var(--heading); }
-.header-meta { display: flex; flex-wrap: wrap; gap: 20px; font-size: 13.5px; color: var(--text-mute); margin-bottom: 14px; }
-.header-meta strong { color: var(--text); font-weight: 600; }
-.methodology-note { font-size: 12.5px; color: var(--text-mute); max-width: 900px; margin: 0; }
-
-.subnav {
-  position: sticky; top: var(--nav-h); z-index: 50;
-  background: var(--card-bg); border: 1px solid var(--border); border-radius: var(--radius);
-  padding: 8px 10px; margin-bottom: 20px;
-  display: flex; flex-wrap: wrap; gap: 4px;
-  box-shadow: 0 1px 3px var(--shadow);
-}
-.subnav a {
-  color: var(--slate); text-decoration: none; font-size: 12.5px; font-weight: 600;
-  padding: 7px 11px; border-radius: 6px; white-space: nowrap;
-}
-.subnav a:hover { background: var(--bg); color: var(--heading); }
-
-.kpi-grid {
-  display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 24px;
-}
-.kpi-card {
-  background: var(--card-bg); border: 1px solid var(--border); border-radius: var(--radius);
-  padding: 16px 18px;
-}
-.kpi-label { font-size: 11.5px; text-transform: uppercase; letter-spacing: .5px; color: var(--text-mute); font-weight: 600; margin-bottom: 6px; }
-.kpi-value { font-size: 19px; font-weight: 700; color: var(--heading); }
-.kpi-sub { font-size: 12px; color: var(--text-mute); margin-top: 4px; }
-
-.report-section {
-  background: var(--card-bg); border: 1px solid var(--border); border-radius: var(--radius);
-  padding: 22px 24px; margin-bottom: 20px; scroll-margin-top: 70px;
-}
-.report-section h2 { margin: 0 0 6px; font-size: 18px; color: var(--heading); }
-.report-section h3 { margin: 18px 0 8px; font-size: 14.5px; color: var(--slate); }
-.section-note { color: var(--text-mute); font-size: 12.8px; margin: 0 0 14px; }
-
-.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
-.two-col > div { min-width: 0; }
-.history-panels { display: flex; flex-direction: column; gap: 28px; }
-.history-panels > div { min-width: 0; }
-.history-panels > div + div { border-top: 1px solid var(--border); padding-top: 24px; }
-
-.stacked-rows > div { margin-bottom: 22px; }
-.stacked-rows > div:last-child { margin-bottom: 0; }
-
-.search-box { margin-bottom: 12px; }
-.search-box input.row-filter {
-  width: 100%; max-width: 360px; padding: 8px 12px; border: 1px solid var(--border);
-  border-radius: 6px; font-size: 13px; background: var(--card-bg); color: var(--text);
-}
-
-table.sortable-table th.sortable { cursor: pointer; user-select: none; }
-table.sortable-table th.sortable:hover { background: var(--navy-light); }
-.sort-arrow { display: inline-block; margin-left: 4px; font-size: 9px; }
-
-.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--border); border-radius: 8px; }
-
-/* Top 10 Net Buyers / Net Sellers tables: force both-axis scrolling so the
-   table stays fully responsive on narrow screens instead of squeezing columns. */
-.activity-scroll-wrap { width: 100%; min-width: 0; overflow-x: auto; -webkit-overflow-scrolling: touch; }
-.activity-scroll-wrap .table-wrap { max-height: 380px; overflow-y: auto; min-width: 0; }
-@media (max-width: 700px) {
-  .activity-scroll-wrap .table-wrap { max-height: 320px; }
-}
-
-.view-all-wrap { text-align: center; padding: 10px 0 2px; }
-.view-all-btn {
-  background: var(--card-bg); border: 1px solid var(--accent); color: var(--accent);
-  border-radius: 20px; padding: 6px 18px; font-size: 12.5px; font-weight: 600; cursor: pointer;
-}
-.view-all-btn:hover { background: var(--accent); color: #fff; }
-table.kv-table { min-width: 0; max-width: 420px; }
-table.kv-table td.kv-key { font-weight: 600; color: var(--slate); width: 1%; }
-table.data-table { width: 100%; border-collapse: collapse; font-size: 12.8px; min-width: 560px; }
-table.data-table th {
-  position: sticky; top: 0; background: var(--navy); color: #fff;
-  text-align: left; padding: 9px 10px; font-weight: 600; font-size: 11.8px;
-  text-transform: uppercase; letter-spacing: .3px; white-space: nowrap;
-}
-table.data-table td { padding: 8px 10px; border-top: 1px solid var(--border); white-space: nowrap; }
-table.data-table tbody tr:nth-child(even) { background: var(--row-alt); }
-table.data-table tbody tr:hover { background: var(--row-hover); }
-
-table.matrix-table th, table.matrix-table td { text-align: center; }
-.matrix-wrap { max-height: 420px; }
-
-.badge {
-  display: inline-block; padding: 2px 8px; border-radius: 12px; font-weight: 700; font-size: 12px;
-}
-.badge.pos { background: var(--green-bg); color: var(--green); }
-.badge.neg { background: var(--red-bg); color: var(--red); }
-
-.expand-block { margin-top: 14px; }
-.expand-block summary {
-  cursor: pointer; font-weight: 600; color: var(--accent); font-size: 13px; padding: 6px 0;
-}
-
-.insight-list { margin: 0; padding-left: 20px; }
-.insight-list li { margin-bottom: 8px; font-size: 13.3px; }
-
-.methodology-list { margin: 0; padding-left: 20px; }
-.methodology-list li { margin-bottom: 8px; font-size: 12.8px; color: var(--text-mute); }
-
-/* Scanner & Historical selectors */
-.control-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; }
-.control-row label { font-weight: 600; font-size: 12.8px; color: var(--slate); }
-.control-row select, .control-row input[type="text"] {
-  padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px;
-  background: var(--card-bg); color: var(--text); min-width: 160px;
-}
-.mini-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 18px; }
-.mini-kpi { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
-.mini-kpi .mk-label { font-size: 10.8px; text-transform: uppercase; color: var(--text-mute); font-weight: 600; }
-.mini-kpi .mk-value { font-size: 15px; font-weight: 700; color: var(--heading); margin-top: 2px; }
-
-.period-tabs { display: flex; gap: 6px; margin: 14px 0 10px; }
-.period-tab {
-  border: 1px solid var(--border); background: var(--card-bg); padding: 6px 14px; border-radius: 20px;
-  font-size: 12.5px; font-weight: 600; cursor: pointer; color: var(--slate);
-}
-.period-tab.active { background: var(--navy); border-color: var(--navy); color: #fff; }
-
-.subblock-title { font-size: 13px; font-weight: 700; color: var(--slate); margin: 16px 0 6px; }
-.empty-note { color: var(--text-mute); font-size: 12.8px; font-style: italic; padding: 10px 0; }
-
-footer.report-footer { text-align: center; color: var(--text-mute); font-size: 11.8px; padding: 20px 0 0; }
-
-@media (max-width: 900px) {
-  .kpi-grid { grid-template-columns: repeat(2, 1fr); }
-  .two-col { grid-template-columns: 1fr; }
-}
-@media (max-width: 560px) {
-  .kpi-grid { grid-template-columns: 1fr 1fr; }
-  .container { padding: 14px 10px 60px; }
-  .report-header { padding: 20px; }
-  .report-section { padding: 16px; }
+  color-scheme: dark;
+  --bg: #0b1220; --surface: #111a2b; --surface-2: #0e1626; --surface-3: #16213a;
+  --border: #22304a; --border-strong: #31456a;
+  --text: #e6edf8; --heading: #ffffff; --muted: #93a1b8;
+  --accent: #5b9bd5; --accent-soft: #15233b; --accent-ink: #8ec1f2;
+  --pos: #3ddc84; --pos-bg: #0f2a1e; --neg: #ff6b6b; --neg-bg: #2c1414;
+  --warn: #f5b546; --warn-bg: #2a2010; --warn-border: #5b4414;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .4);
 }
 """
 
+CSS_LAYOUT = r"""
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 var(--font);
+  transition: background .15s, color .15s;
+}
+[hidden] { display: none !important; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+a { color: var(--accent-ink); }
+button { font-family: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-# ## 5.13 Report JavaScript (Interactive Scanner & Historical Analysis)
+.sidebar {
+  position: fixed; inset: 0 auto 0 0; width: var(--sb-w); z-index: 120;
+  background: var(--surface); border-right: 1px solid var(--border);
+  display: flex; flex-direction: column; overflow-y: auto; padding: 14px 12px 18px;
+}
+.sb-brand { display: flex; align-items: center; gap: 10px; padding: 6px 8px 16px; }
+.sb-logo {
+  width: 34px; height: 34px; border-radius: 9px; background: var(--accent); color: #fff;
+  display: grid; place-items: center; font-weight: 800; font-size: 13px; letter-spacing: .5px; flex: none;
+}
+.sb-title { font-weight: 800; font-size: 14.5px; color: var(--heading); line-height: 1.2; }
+.sb-sub { font-size: 11.5px; color: var(--muted); }
+.sb-nav { display: flex; flex-direction: column; gap: 2px; }
+.nav-item {
+  display: flex; align-items: center; gap: 11px; padding: 9px 10px; border-radius: 8px;
+  color: var(--muted); text-decoration: none; font-weight: 600; font-size: 13px; line-height: 1.3;
+  border-left: 3px solid transparent;
+}
+.nav-item:hover { background: var(--surface-3); color: var(--heading); }
+.nav-item.active { background: var(--accent-soft); color: var(--accent-ink); border-left-color: var(--accent); }
+.ni-icon { width: 18px; height: 18px; flex: none; }
+.sb-section {
+  margin: 18px 10px 6px; font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em;
+  color: var(--muted); font-weight: 700;
+}
+.sb-section-first { margin-top: 4px; }
+.sb-pages { padding-bottom: 2px; }
+.nav-item.site-link { font-size: 13px; }
+.nav-item.site-link.active { background: var(--accent); color: #fff; border-left-color: var(--accent); }
+.nav-item.site-link.active .ni-icon { color: #fff; }
+.sb-links { display: flex; flex-direction: column; gap: 2px; }
+.sb-links a { padding: 7px 10px; border-radius: 8px; font-size: 12.5px; font-weight: 600; color: var(--muted); text-decoration: none; }
+.sb-links a:hover { background: var(--surface-3); color: var(--heading); }
+
+.main { margin-left: var(--sb-w); min-width: 0; }
+.topbar {
+  position: sticky; top: 0; z-index: 100; height: var(--top-h); display: flex; align-items: center; gap: 14px;
+  padding: 0 22px; background: var(--surface); border-bottom: 1px solid var(--border);
+}
+.tb-title { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; flex: 1 1 auto; }
+.tb-app { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); font-weight: 700; }
+.tb-view { font-size: 15px; font-weight: 700; color: var(--heading); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tb-meta { display: flex; gap: 8px; flex: none; }
+.chip {
+  display: inline-flex; flex-direction: column; padding: 3px 11px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface-2); line-height: 1.25; font-size: 12.5px; color: var(--heading); font-weight: 600;
+}
+.chip b { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 700; }
+.chip-soft { font-weight: 500; }
+.icon-btn {
+  width: 36px; height: 36px; flex: none; border: 1px solid var(--border); background: var(--surface-2);
+  color: var(--heading); border-radius: 8px; display: inline-flex; align-items: center; justify-content: center;
+  cursor: pointer; font-size: 16px;
+}
+.icon-btn:hover { border-color: var(--accent); }
+.btn-icon { width: 20px; height: 20px; }
+#menuToggle { display: none; }
+.scrim { display: none; position: fixed; inset: 0; background: rgba(5, 10, 20, .55); z-index: 110; }
+
+.content { padding: 22px 24px 64px; max-width: 1500px; margin: 0 auto; }
+.view-head h1 { margin: 0 0 4px; font-size: 22px; color: var(--heading); letter-spacing: -.01em; }
+.view-head p { margin: 0 0 18px; color: var(--muted); font-size: 13.5px; max-width: 860px; }
+.report-footer { text-align: center; color: var(--muted); font-size: 11.8px; padding: 26px 0 0; }
+"""
+
+CSS_COMPONENTS = r"""
+.card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 16px 18px; margin-bottom: 16px; box-shadow: var(--shadow); min-width: 0;
+}
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.card-head h2 { margin: 0; font-size: 15px; color: var(--heading); }
+.card-head h2 small, .card-head small { font-size: 11.5px; font-weight: 600; color: var(--muted); }
+.section-note { color: var(--muted); font-size: 12.6px; margin: 0 0 12px; max-width: 880px; }
+.lead { font-size: 14.5px; line-height: 1.65; margin: 0; }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
+.grid-2 > .card, .grid-2 > .stack > .card { margin-bottom: 0; }
+.stack-gap { margin-bottom: 16px; }
+.stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+
+.kpi-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.kpi-card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 13px 15px; box-shadow: var(--shadow); border-top: 3px solid var(--border-strong); min-width: 0;
+}
+.kpi-card.tone-pos { border-top-color: var(--pos); }
+.kpi-card.tone-neg { border-top-color: var(--neg); }
+.kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 700; margin-bottom: 4px; }
+.kpi-value { font-size: 18px; font-weight: 700; color: var(--heading); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.kpi-sub { font-size: 11.8px; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
+.mini-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.mini-kpi { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 9px 12px; min-width: 0; }
+.mk-label { font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 700; }
+.mini-kpi .badge, .kpi-card .badge { white-space: normal; max-width: 100%; }
+.mk-value { font-size: 15px; font-weight: 700; color: var(--heading); margin-top: 2px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.inline-stat { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.is-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; font-weight: 700; }
+.is-value { font-size: 24px; font-weight: 800; color: var(--accent-ink); }
+
+.badge { display: inline-block; padding: 2px 9px; border-radius: 12px; font-weight: 700; font-size: 11.8px; white-space: nowrap; }
+.badge.pos { background: var(--pos-bg); color: var(--pos); }
+.badge.neg { background: var(--neg-bg); color: var(--neg); }
+.badge.neutral { background: var(--surface-3); color: var(--muted); }
+.badge.warn { background: var(--warn-bg); color: var(--warn); }
+.pos { --tone: var(--pos); }
+.neg { --tone: var(--neg); }
+
+.notice { border: 1px solid var(--border); border-left-width: 4px; border-radius: 8px; padding: 10px 14px; margin: 0 0 16px; font-size: 12.8px; background: var(--surface); color: var(--muted); }
+.notice.info { border-left-color: var(--accent); }
+.notice.warn { border-color: var(--warn-border); border-left-color: var(--warn); background: var(--warn-bg); color: var(--warn); }
+.notice strong { color: inherit; }
+
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--border); margin: 0 0 14px; }
+.tab {
+  background: none; border: 0; border-bottom: 2px solid transparent; padding: 9px 14px; margin-bottom: -1px;
+  font-size: 13px; font-weight: 600; color: var(--muted); cursor: pointer; border-radius: 6px 6px 0 0;
+}
+.tab:hover { color: var(--heading); background: var(--surface-3); }
+.tab.active { color: var(--accent-ink); border-bottom-color: var(--accent); }
+.tabs-pill { border-bottom: 0; margin: 0; gap: 6px; }
+.tabs-pill .tab { border: 1px solid var(--border); border-radius: 20px; padding: 6px 16px; margin: 0; }
+.tabs-pill .tab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+.control-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-bottom: 8px; }
+.control-row label, .control-label { font-weight: 700; font-size: 12.8px; color: var(--muted); }
+.control-hint { font-size: 12px; color: var(--muted); }
+.control-row input[type="text"], .search-box input.row-filter {
+  padding: 8px 11px; border: 1px solid var(--border-strong); border-radius: 8px; font-size: 13px;
+  background: var(--surface-2); color: var(--text); min-width: 220px; font-family: inherit;
+}
+.control-row input[type="text"]:focus, .search-box input.row-filter:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
+.search-box { margin-bottom: 12px; }
+.search-box input.row-filter { width: 100%; max-width: 380px; }
+.btn-link { font-size: 12.5px; font-weight: 700; color: var(--accent-ink); text-decoration: none; padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: 16px; }
+.btn-link:hover { background: var(--accent-soft); }
+.view-all-wrap { text-align: center; padding: 10px 0 0; }
+.view-all-btn {
+  background: transparent; border: 1px solid var(--accent); color: var(--accent-ink); border-radius: 18px;
+  padding: 5px 16px; font-size: 12.5px; font-weight: 700; cursor: pointer;
+}
+.view-all-btn:hover { background: var(--accent); color: #fff; }
+.empty-note { color: var(--muted); font-size: 12.8px; font-style: italic; padding: 8px 0; margin: 0; }
+
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.tile {
+  display: grid; grid-template-columns: 22px 1fr; column-gap: 10px; align-items: start; padding: 12px 14px;
+  border: 1px solid var(--border); border-radius: 9px; text-decoration: none; background: var(--surface-2); color: var(--text);
+}
+.tile:hover { border-color: var(--accent); background: var(--accent-soft); }
+.tile-icon { width: 20px; height: 20px; color: var(--accent-ink); grid-row: span 2; margin-top: 2px; }
+.tile-title { font-weight: 700; font-size: 13px; color: var(--heading); }
+.tile-desc { font-size: 12px; color: var(--muted); line-height: 1.4; }
+
+.insight-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.insight { display: grid; grid-template-columns: 10px 1fr; gap: 10px; font-size: 13.4px; line-height: 1.55; }
+.insight-dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 7px; background: var(--accent); }
+.insight.pos .insight-dot { background: var(--pos); }
+.insight.neg .insight-dot { background: var(--neg); }
+.insight-card.pos { border-top: 3px solid var(--pos); }
+.insight-card.neg { border-top: 3px solid var(--neg); }
+.insight-card.info { border-top: 3px solid var(--accent); }
+
+.methodology-list { margin: 0; padding-left: 19px; }
+.methodology-list li { margin-bottom: 8px; font-size: 13px; color: var(--muted); line-height: 1.55; }
+.methodology-list strong { color: var(--text); }
+
+.pdefs { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.pdef { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
+.pdef-label { grid-row: span 2; font-size: 18px; font-weight: 800; color: var(--accent-ink); align-self: center; }
+.pdef-text { font-size: 12px; color: var(--muted); }
+.pdef-range { font-size: 12.5px; font-weight: 600; color: var(--heading); font-variant-numeric: tabular-nums; }
+.pdef-warn { grid-column: 1 / -1; font-size: 11.8px; color: var(--warn); font-weight: 700; }
+.pdef.is-capped { border-color: var(--warn-border); background: var(--warn-bg); }
+.history-panels > div { min-width: 0; }
+"""
+
+CSS_TABLES_CHARTS = r"""
+.table-wrap { overflow: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.table-wrap:focus-visible { outline-offset: 0; }
+table.data-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12.8px; min-width: 520px; }
+table.data-table th {
+  position: sticky; top: 0; z-index: 1; background: var(--surface-3); color: var(--muted); text-align: left;
+  padding: 9px 12px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em;
+  white-space: nowrap; border-bottom: 1px solid var(--border-strong);
+}
+table.data-table td { padding: 8px 12px; border-bottom: 1px solid var(--border); white-space: nowrap; color: var(--text); }
+table.data-table tbody tr:last-child td { border-bottom: 0; }
+table.data-table tbody tr:hover td { background: var(--surface-2); }
+table.data-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+table.sortable-table th.sortable { cursor: pointer; user-select: none; }
+table.sortable-table th.sortable:hover { color: var(--accent-ink); }
+.sort-arrow { display: inline-block; margin-left: 4px; font-size: 9px; }
+table.matrix-table th, table.matrix-table td { text-align: center; }
+.matrix-wrap { max-height: 440px; }
+table.kv-table { min-width: 0; }
+table.kv-table td.kv-key { font-weight: 600; color: var(--muted); width: 55%; }
+
+.chart { display: flex; flex-direction: column; gap: 7px; }
+.legend { display: flex; gap: 14px; margin-bottom: 8px; font-size: 11.8px; color: var(--muted); }
+.lg { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.sw.pos { background: var(--pos); } .sw.neg { background: var(--neg); }
+.dbar, .sbar { display: grid; grid-template-columns: 84px minmax(0, 1fr) 78px; align-items: center; gap: 10px; font-size: 12.3px; }
+.pbar { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center; gap: 10px; font-size: 12.3px; }
+.b-label { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.b-val { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--heading); }
+.b-val.pos { color: var(--pos); } .b-val.neg { color: var(--neg); }
+.b-track { height: 12px; background: var(--surface-3); border-radius: 6px; overflow: hidden; display: block; }
+.dbar .b-track { display: grid; grid-template-columns: 1fr 1fr; }
+.b-half { display: flex; height: 100%; align-items: stretch; }
+.b-left { justify-content: flex-end; border-right: 1px solid var(--border-strong); }
+.b-fill { display: block; height: 100%; min-width: 2px; }
+.b-fill.pos { background: var(--pos); } .b-fill.neg { background: var(--neg); } .b-fill.accent { background: var(--accent); }
+.b-left .b-fill { border-radius: 6px 0 0 6px; } .b-right .b-fill { border-radius: 0 6px 6px 0; }
+.sbar .b-fill, .p-row .b-fill { border-radius: 6px; }
+.p-bars { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.p-row { display: grid; grid-template-columns: minmax(0, 1fr) 64px; align-items: center; gap: 8px; }
+.p-row .b-track { height: 8px; }
+.p-row em { font-style: normal; font-size: 11.5px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.score { display: inline-flex; align-items: center; gap: 8px; }
+.score-track { width: 56px; height: 6px; background: var(--surface-3); border-radius: 4px; overflow: hidden; display: inline-block; }
+.score-track i { display: block; height: 100%; background: var(--accent); }
+"""
+
+CSS_RESPONSIVE = r"""
+@media (max-width: 1200px) { .grid-2.grid-wide { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 1100px) { .grid-2 { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 900px) {
+  .main { margin-left: 0; }
+  #menuToggle { display: inline-flex; }
+  .sidebar {
+    transform: translateX(-102%); visibility: hidden; box-shadow: none;
+    transition: transform .2s ease, visibility 0s linear .2s; width: min(86vw, 300px);
+  }
+  body.nav-open .sidebar { transform: none; visibility: visible; transition: transform .2s ease; box-shadow: 6px 0 28px rgba(0, 0, 0, .35); }
+  body.nav-open .scrim { display: block; }
+  body.nav-open { overflow: hidden; }
+  .content { padding: 16px 14px 56px; }
+  .topbar { padding: 0 12px; gap: 10px; }
+  .chip-soft { display: none; }
+}
+@media (max-width: 560px) {
+  .tb-app { font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chip b { display: none; }
+  .kpi-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .kpi-value { font-size: 16px; }
+  .card { padding: 13px 13px; }
+  .view-head h1 { font-size: 19px; }
+  .control-row input[type="text"], .search-box input.row-filter { min-width: 0; width: 100%; max-width: none; }
+  .tab { padding: 8px 10px; font-size: 12.5px; }
+  .dbar, .sbar { grid-template-columns: 68px minmax(0, 1fr) 66px; gap: 8px; }
+  .pbar { grid-template-columns: 68px minmax(0, 1fr); gap: 8px; }
+  .tiles { grid-template-columns: 1fr; }
+}
+@media (max-width: 380px) { .kpi-grid { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .sidebar { transition: none !important; } }
+@media print {
+  .sidebar, .topbar, .scrim, .no-print { display: none !important; }
+  .main { margin-left: 0; }
+}
+"""
+
+REPORT_CSS = "\n".join([CSS_TOKENS, CSS_LAYOUT, CSS_COMPONENTS, CSS_TABLES_CHARTS, CSS_RESPONSIVE])
+
+
+# ## 5.13 Report JavaScript (Router, Interactive Scanner & Historical Analysis)
+# Vanilla JS, no external dependencies. REPORT_JS joins the named blocks below inside one function scope.
+# Data: window.SCANNER_DATA / HISTORY_DATA / SCRIPT_HISTORY_DATA / PERIOD_COUNT (plus PERIOD_LABELS) are embedded
+# once by assemble_html_report(); nothing is recomputed or fetched at runtime.
 
 
 # In[50]:
 
-REPORT_JS = """
-(function () {
-  "use strict";
-
+JS_UTILS = r"""
   function esc(v) {
     if (v === null || v === undefined) return "";
-    return String(v)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+    return String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
   function isNum(v) { return typeof v === "number" && isFinite(v); }
-  function fmtInt(v) {
-    if (!isNum(v)) return "-";
-    return Math.round(v).toLocaleString("en-US");
-  }
+  function fmtInt(v) { return isNum(v) ? Math.round(v).toLocaleString("en-US") : "-"; }
   function fmtMoney(v) {
     if (!isNum(v)) return "-";
     return "Rs. " + v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -2970,6 +3934,15 @@ REPORT_JS = """
     if (!isNum(v)) return "-";
     return v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
+  function fmtScore(v) { return isNum(v) ? v.toFixed(1) : "-"; }
+  function fmtCompact(v) {
+    if (!isNum(v)) return "-";
+    var a = Math.abs(v), s = v < 0 ? "-" : "";
+    if (a >= 1e9) return s + (a / 1e9).toFixed(2) + "B";
+    if (a >= 1e6) return s + (a / 1e6).toFixed(2) + "M";
+    if (a >= 1e3) return s + (a / 1e3).toFixed(2) + "K";
+    return s + Math.round(a);
+  }
   function netBadge(v, isQty) {
     if (!isNum(v)) return "-";
     var cls = v >= 0 ? "pos" : "neg";
@@ -2978,10 +3951,23 @@ REPORT_JS = """
     return '<span class="badge ' + cls + '">' + arrow + " " + body + "</span>";
   }
   function boolFlag(v) {
-    return v ? '<span class="badge pos">&#10003;</span>' : '<span class="badge neg">&#8212;</span>';
+    return v ? '<span class="badge pos">&#10003;</span>' : '<span class="badge neutral">&#8212;</span>';
+  }
+  function classBadge(label) {
+    var l = String(label || "").toLowerCase();
+    var cls = l.indexOf("buyer") > -1 ? "pos" : (l.indexOf("seller") > -1 ? "neg" : "neutral");
+    return '<span class="badge ' + cls + '">' + esc(label) + "</span>";
+  }
+  function activityBadge(label) {
+    var l = String(label || "").toLowerCase();
+    var cls = (l.indexOf("accumulation") > -1 || l.indexOf("net buying") > -1) ? "pos"
+      : ((l.indexOf("distribution") > -1 || l.indexOf("net selling") > -1) ? "neg" : "neutral");
+    return '<span class="badge ' + cls + '">' + esc(label) + "</span>";
   }
 
-  // type: 'text' | 'int' | 'money' | 'pct' | 'net' | 'netQty' | 'ratio' | 'bool'
+  var NUM_TYPES = { int: 1, money: 1, pct: 1, net: 1, netQty: 1, ratio: 1, score: 1 };
+
+  // type: 'text' | 'int' | 'money' | 'pct' | 'net' | 'netQty' | 'ratio' | 'bool' | 'broker' | 'score' | 'class' | 'activity'
   function fmtCell(val, type) {
     switch (type) {
       case "int": return fmtInt(val);
@@ -2992,448 +3978,95 @@ REPORT_JS = """
       case "ratio": return fmtRatio(val);
       case "bool": return boolFlag(val);
       case "broker": return "Broker " + esc(val);
+      case "score": return fmtScore(val);
+      case "class": return classBadge(val);
+      case "activity": return activityBadge(val);
       default: return esc(val);
     }
   }
 
+  function byId(id) { return document.getElementById(id); }
+
   function renderTable(elId, rows, cols) {
-    var el = document.getElementById(elId);
+    var el = byId(elId);
     if (!el) return;
     if (!rows || !rows.length) {
       el.innerHTML = '<p class="empty-note">No data available.</p>';
       return;
     }
-    var thead = "<tr>" + cols.map(function (c) { return "<th>" + esc(c[1]) + "</th>"; }).join("") + "</tr>";
-    var body = rows.map(function (row) {
-      var cells = cols.map(function (c) {
-        return "<td>" + fmtCell(row[c[0]], c[2]) + "</td>";
-      }).join("");
-      return "<tr>" + cells + "</tr>";
+    var thead = "<tr>" + cols.map(function (c) {
+      return "<th" + (NUM_TYPES[c[2]] ? ' class="num"' : "") + ">" + esc(c[1]) + "</th>";
+    }).join("") + "</tr>";
+    var body = rows.map(function (row, idx) {
+      return "<tr>" + cols.map(function (c) {
+        var v = row[c[0]];
+        // Some embedded record sets carry no Rank field; show the row order instead (display only).
+        if (c[0] === "Rank" && (v === undefined || v === null)) v = idx + 1;
+        return "<td" + (NUM_TYPES[c[2]] ? ' class="num"' : "") + ">" + fmtCell(v, c[2]) + "</td>";
+      }).join("") + "</tr>";
     }).join("");
-    el.innerHTML = '<div class="table-wrap"><table class="data-table">' +
-      "<thead>" + thead + "</thead><tbody>" + body + "</tbody></table></div>";
+    el.innerHTML = '<div class="table-wrap" tabindex="0" role="region" aria-label="Scrollable data table">' +
+      '<table class="data-table"><thead>' + thead + "</thead><tbody>" + body + "</tbody></table></div>";
     applyTableScrollLimits(el);
   }
 
   function renderMiniKpis(elId, items) {
-    var el = document.getElementById(elId);
+    var el = byId(elId);
     if (!el) return;
     el.innerHTML = items.map(function (it) {
-      return '<div class="mini-kpi"><div class="mk-label">' + esc(it[0]) +
-        '</div><div class="mk-value">' + it[1] + "</div></div>";
+      return '<div class="mini-kpi"><div class="mk-label">' + esc(it[0]) + '</div><div class="mk-value">' + it[1] + "</div></div>";
     }).join("");
   }
 
-  // ---------------------------------------------------------------
-  // Script Broker Scanner data (window.SCANNER_DATA, latest trading date only) —
-  // merged into the "Script Only" panel of Broker & Script Historical Analysis
-  // below, alongside analyze_script_history(). Its own top-10 buyer/seller broker
-  // tables are dropped here since the historical panel already shows top buyer/
-  // seller brokers (per selected period); only the non-duplicate parts (overview,
-  // broker-vs-stock comparison, dominance, buyer/seller balance) are rendered.
-  // ---------------------------------------------------------------
+  function setHtml(id, html) { var el = byId(id); if (el) el.innerHTML = html; }
+  function clearIds(ids) { ids.forEach(function (id) { setHtml(id, ""); }); }
+"""
 
-  function renderScriptLatestDay(symbol) {
-    var d = window.SCANNER_DATA[symbol];
-    if (!d) {
-      renderScriptLatestDayEmpty();
-      return;
-    }
-    var ov = d.overview;
-    renderMiniKpis("historyScriptOverview", [
-      ["Sector", esc(ov.sector)],
-      ["Total Trading Value", fmtMoney(ov.total_traded_value)],
-      ["Total Quantity", fmtInt(ov.total_quantity)],
-      ["Transactions", fmtInt(ov.total_transactions)],
-      ["Active Buyer Brokers", fmtInt(ov.active_buyer_brokers)],
-      ["Active Seller Brokers", fmtInt(ov.active_seller_brokers)],
-      ["Average Traded Rate", fmtMoney(ov.average_traded_rate)],
-    ]);
-
-    renderTable("historyScriptBrokerVsStock", d.broker_vs_stock, [
-      ["broker", "Broker", "broker"], ["buy_value", "Buy Value", "money"],
-      ["sell_value", "Sell Value", "money"], ["net_value", "Net Value", "net"],
-      ["broker_buy_share_pct", "Buy Share %", "pct"], ["broker_sell_share_pct", "Sell Share %", "pct"],
-      ["broker_market_share_pct", "Market Share %", "pct"],
-    ]);
-    renderTable("historyScriptBalance", d.buyer_seller_balance, [
-      ["Broker", "Broker", "broker"], ["Buy Value", "Buy Value", "money"],
-      ["Sell Value", "Sell Value", "money"], ["Net Value", "Net Value", "net"],
-      ["Buy/Sell Ratio", "Buy/Sell Ratio", "ratio"],
-      ["Net % of Stock Trading Value", "Net % of Stock", "pct"],
-      ["Classification", "Classification", "text"],
-    ]);
-
-    var dom = document.getElementById("historyScriptDominance");
-    if (dom) {
-      var dm = d.dominance;
-      dom.innerHTML =
-        "Top buyer broker holds <strong>" + fmtPct(dm.top_buyer_broker_share_pct) +
-        "</strong> of stock value; top 3 buyer brokers combined hold <strong>" +
-        fmtPct(dm.top_3_buyer_broker_share_pct) + "</strong>. Top seller broker holds <strong>" +
-        fmtPct(dm.top_seller_broker_share_pct) + "</strong>; top 3 seller brokers combined hold <strong>" +
-        fmtPct(dm.top_3_seller_broker_share_pct) + "</strong>.";
-    }
-  }
-
-  function renderScriptLatestDayEmpty() {
-    var msg = '<p class="empty-note">No trades recorded for this symbol on the latest trading date.</p>';
-    ["historyScriptOverview", "historyScriptBrokerVsStock", "historyScriptBalance"].forEach(function (id) {
-      var el = document.getElementById(id);
-      if (el) el.innerHTML = msg;
-    });
-    var dom = document.getElementById("historyScriptDominance");
-    if (dom) dom.innerHTML = "";
-  }
-
-  // ---------------------------------------------------------------
-  // Broker & Script Historical Analysis
-  // ---------------------------------------------------------------
-  var historyBrokers = Object.keys(window.HISTORY_DATA || {}).sort(function (a, b) { return Number(a) - Number(b); });
-  var historyScripts = Object.keys(window.SCRIPT_HISTORY_DATA || {}).sort();
-  var currentHistoryPeriod = "1D";
-  var currentHistoryMode = "broker"; // "broker" | "script" | "compare"
-
-  // ---- Broker side ------------------------------------------------
-
-  function renderHistoryByPeriod(d) {
-    renderTable("historyByPeriod", d.by_period, [
-      ["Period", "Period", "text"], ["Buy Quantity", "Buy Qty", "int"],
-      ["Sell Quantity", "Sell Qty", "int"], ["Net Quantity", "Net Qty", "netQty"],
-      ["Buy Value", "Buy Value", "money"], ["Sell Value", "Sell Value", "money"],
-      ["Net Value", "Net Value", "net"], ["Transactions", "Txns", "int"],
-      ["Stocks Traded", "Stocks Traded", "int"],
-    ]);
-    var scoreEl = document.getElementById("historyAccumulationScore");
-    if (scoreEl) {
-      if (d.accumulation_score !== null && d.accumulation_score !== undefined) {
-        scoreEl.innerHTML =
-          "Recency-weighted accumulation score: <strong>" + Number(d.accumulation_score).toFixed(1) +
-          "</strong> / 100 &nbsp;&middot;&nbsp; Persistence count: <strong>" + esc(d.persistence_count) +
-          "/" + (window.PERIOD_COUNT || 5) + "</strong> &nbsp;&middot;&nbsp; " + esc(d.activity_type || "");
-      } else {
-        scoreEl.innerHTML = "";
-      }
-    }
-  }
-
-  function renderHistoryPeriodTables(d, period) {
-    renderTable("historyTopPurchased", (d.top_purchased || {})[period] || [], [
-      ["Rank", "Rank", "int"], ["Symbol", "Symbol", "text"], ["Sector", "Sector", "text"],
-      ["Quantity", "Quantity", "int"], ["Value", "Value", "money"], ["Average Rate", "Avg Rate", "money"],
-    ]);
-    renderTable("historyTopSold", (d.top_sold || {})[period] || [], [
-      ["Rank", "Rank", "int"], ["Symbol", "Symbol", "text"], ["Sector", "Sector", "text"],
-      ["Quantity", "Quantity", "int"], ["Value", "Value", "money"], ["Average Rate", "Avg Rate", "money"],
-    ]);
-  }
-
-  function renderHistory(brokerId) {
-    var d = window.HISTORY_DATA[String(brokerId)];
-    if (!d) return;
-    renderHistoryByPeriod(d);
-    renderHistoryPeriodTables(d, currentHistoryPeriod);
-  }
-
-  function resolveHistoryBroker(raw) {
-    var q = (raw || "").trim();
-    if (!q) return null;
-    if (window.HISTORY_DATA[q]) return q;
-    // Accept either a bare id ("12") or the suggested label ("Broker 12").
-    var digits = q.replace(/[^0-9]/g, "");
-    if (digits && window.HISTORY_DATA[digits]) return digits;
-    return null;
-  }
-
-  function showHistoryHint(query) {
-    var hint = document.getElementById("historySelectHint");
-    if (!hint) return;
-    var example = historyBrokers.length ? (" Try Broker " + historyBrokers[0] + ".") : "";
-    hint.style.display = "";
-    hint.textContent = "No broker found for \\u201c" + query + "\\u201d." + example;
-    ["historyByPeriod", "historyTopPurchased", "historyTopSold"].forEach(function (id) {
-      var el = document.getElementById(id);
-      if (el) el.innerHTML = "";
-    });
-    var scoreEl = document.getElementById("historyAccumulationScore");
-    if (scoreEl) scoreEl.innerHTML = "";
-  }
-
-  function hideHistoryHint() {
-    var hint = document.getElementById("historySelectHint");
-    if (hint) hint.style.display = "none";
-  }
-
-  // ---- Script side --------------------------------------------------
-
-  function renderScriptHistoryByPeriod(d) {
-    renderTable("historyScriptByPeriod", d.by_period, [
-      ["Period", "Period", "text"], ["Traded Quantity", "Traded Qty", "int"],
-      ["Traded Value", "Traded Value", "money"], ["Average Rate", "Avg Rate", "money"],
-      ["Transactions", "Txns", "int"], ["Buyer Brokers", "Buyer Brokers", "int"],
-      ["Seller Brokers", "Seller Brokers", "int"],
-    ]);
-  }
-
-  function renderScriptHistoryPeriodTables(d, period) {
-    renderTable("historyScriptTopBuyers", (d.top_buyers || {})[period] || [], [
-      ["Rank", "Rank", "int"], ["Broker", "Broker", "broker"],
-      ["Quantity", "Quantity", "int"], ["Value", "Value", "money"], ["Average Rate", "Avg Rate", "money"],
-      ["% of Total Stock Value", "% of Stock Value", "pct"],
-    ]);
-    renderTable("historyScriptTopSellers", (d.top_sellers || {})[period] || [], [
-      ["Rank", "Rank", "int"], ["Broker", "Broker", "broker"],
-      ["Quantity", "Quantity", "int"], ["Value", "Value", "money"], ["Average Rate", "Avg Rate", "money"],
-      ["% of Total Stock Value", "% of Stock Value", "pct"],
-    ]);
-  }
-
-  function renderScriptHistory(symbol) {
-    var d = window.SCRIPT_HISTORY_DATA[symbol];
-    if (!d) return;
-    renderScriptHistoryByPeriod(d);
-    renderScriptHistoryPeriodTables(d, currentHistoryPeriod);
-    renderScriptLatestDay(symbol);
-  }
-
-  function resolveHistoryScript(raw) {
-    var q = (raw || "").trim();
-    if (!q) return null;
-    if (window.SCRIPT_HISTORY_DATA[q]) return q;
-    var upper = q.toUpperCase();
-    var match = historyScripts.filter(function (s) { return s.toUpperCase() === upper; });
-    return match.length ? match[0] : null;
-  }
-
-  function showHistoryScriptHint(query) {
-    var hint = document.getElementById("historyScriptSelectHint");
-    if (!hint) return;
-    var example = historyScripts.length ? (" Try " + historyScripts[0] + ".") : "";
-    hint.style.display = "";
-    hint.textContent = "No script found for \\u201c" + query + "\\u201d." + example;
-    ["historyScriptByPeriod", "historyScriptTopBuyers", "historyScriptTopSellers",
-     "historyScriptOverview", "historyScriptBrokerVsStock", "historyScriptBalance"].forEach(function (id) {
-      var el = document.getElementById(id);
-      if (el) el.innerHTML = "";
-    });
-    var dom = document.getElementById("historyScriptDominance");
-    if (dom) dom.innerHTML = "";
-  }
-
-  function hideHistoryScriptHint() {
-    var hint = document.getElementById("historyScriptSelectHint");
-    if (hint) hint.style.display = "none";
-  }
-
-  // ---- Mode / visibility --------------------------------------------
-
-  function updateHistoryVisibility() {
-    var brokerControl = document.getElementById("historyBrokerControl");
-    var scriptControl = document.getElementById("historyScriptControl");
-    var brokerPanel = document.getElementById("historyBrokerPanel");
-    var scriptPanel = document.getElementById("historyScriptPanel");
-    var comparePanel = document.getElementById("historyComparePanel");
-    var isCompare = currentHistoryMode === "compare";
-    var showBroker = currentHistoryMode === "broker" || isCompare;
-    var showScript = currentHistoryMode === "script" || isCompare;
-    if (brokerControl) brokerControl.style.display = showBroker ? "" : "none";
-    if (scriptControl) scriptControl.style.display = showScript ? "" : "none";
-    if (brokerPanel) brokerPanel.style.display = currentHistoryMode === "broker" ? "" : "none";
-    if (scriptPanel) scriptPanel.style.display = currentHistoryMode === "script" ? "" : "none";
-    if (comparePanel) comparePanel.style.display = isCompare ? "" : "none";
-    if (!showBroker) hideHistoryHint();
-    if (!showScript) hideHistoryScriptHint();
-  }
-
-  // ---- Compare Broker & Script (key-value summary) -------------------
-
-  var HISTORY_PERIODS = ["1D", "3D", "7D"];
-
-  function renderCompareTable(brokerId, symbol, period) {
-    var el = document.getElementById("historyCompareTable");
-    if (!el) return;
-    var bd = window.HISTORY_DATA[String(brokerId)];
-    var stock = bd && bd.by_stock && bd.by_stock[period] ? bd.by_stock[period][symbol] : null;
-    if (!stock) {
-      var otherPeriods = [];
-      if (bd && bd.by_stock) {
-        HISTORY_PERIODS.forEach(function (p) {
-          if (p !== period && bd.by_stock[p] && bd.by_stock[p][symbol]) otherPeriods.push(p);
-        });
-      }
-      var hint = otherPeriods.length
-        ? (" This broker has recorded activity in " + esc(symbol) + " during: " +
-           esc(otherPeriods.join(", ")) + " &mdash; try switching periods.")
-        : "";
-      el.innerHTML = '<p class="empty-note">Broker ' + esc(brokerId) + " has no recorded trades in " +
-        esc(symbol) + " during the " + esc(period) + " window." + hint + "</p>";
-      return;
-    }
-    var rows = [
-      ["Buy Quantity", fmtCell(stock.buy_quantity, "int")],
-      ["Sell Quantity", fmtCell(stock.sell_quantity, "int")],
-      ["Net Quantity (Buy &minus; Sell)", fmtCell(stock.net_quantity, "netQty")],
-      ["Buy Value", fmtCell(stock.buy_value, "money")],
-      ["Sell Value", fmtCell(stock.sell_value, "money")],
-      ["Net Value (Buy &minus; Sell)", fmtCell(stock.net_value, "net")],
-      ["Average Buy Rate", fmtCell(stock.avg_buy_rate, "money")],
-      ["Average Sell Rate", fmtCell(stock.avg_sell_rate, "money")],
-      ["Buy Transactions", fmtCell(stock.buy_transactions, "int")],
-      ["Sell Transactions", fmtCell(stock.sell_transactions, "int")],
-      ["Position", esc(stock.position || "")],
-    ];
-    var body = rows.map(function (r) {
-      return '<tr><td class="kv-key">' + r[0] + "</td><td>" + r[1] + "</td></tr>";
+JS_CHARTS = r"""
+  // Native HTML/CSS bars (same markup as the Python-side chart_* helpers). Nothing to initialise or resize.
+  function chartPairs(items, aria) {
+    var mx = 0;
+    items.forEach(function (i) { mx = Math.max(mx, isNum(i.buy) ? i.buy : 0, isNum(i.sell) ? i.sell : 0); });
+    if (!items.length || !mx) return '<p class="empty-note">No data available.</p>';
+    var rows = items.map(function (i) {
+      var b = isNum(i.buy) ? i.buy : 0, s = isNum(i.sell) ? i.sell : 0;
+      return '<div class="pbar" title="' + esc(i.label) + " - buy " + esc(fmtMoney(b)) + " / sell " + esc(fmtMoney(s)) + '">' +
+        '<span class="b-label">' + esc(i.label) + '</span><span class="p-bars">' +
+        '<span class="p-row"><span class="b-track"><i class="b-fill pos" style="width:' + (b / mx * 100).toFixed(1) + '%"></i></span><em>' + esc(fmtCompact(b)) + "</em></span>" +
+        '<span class="p-row"><span class="b-track"><i class="b-fill neg" style="width:' + (s / mx * 100).toFixed(1) + '%"></i></span><em>' + esc(fmtCompact(s)) + "</em></span>" +
+        "</span></div>";
     }).join("");
-    el.innerHTML = '<div class="table-wrap"><table class="data-table kv-table">' +
-      "<tbody>" + body + "</tbody></table></div>";
-    applyTableScrollLimits(el);
+    return '<div class="legend"><span class="lg"><i class="sw pos"></i>Buy value</span><span class="lg"><i class="sw neg"></i>Sell value</span></div>' +
+      '<div class="chart" role="img" aria-label="' + esc(aria || "") + '">' + rows + "</div>";
   }
 
-  function refreshCompare() {
-    var el = document.getElementById("historyCompareTable");
-    var brokerInput = document.getElementById("historySelect");
-    var scriptInput = document.getElementById("historyScriptSelect");
-    if (!el || !brokerInput || !scriptInput) return;
-    var brokerId = resolveHistoryBroker(brokerInput.value);
-    var symbol = resolveHistoryScript(scriptInput.value);
-    if (brokerId && symbol) {
-      renderCompareTable(brokerId, symbol, currentHistoryPeriod);
-    } else {
-      var missing = !brokerId && !symbol ? "a broker and a script" : (!brokerId ? "a valid broker" : "a valid script");
-      el.innerHTML = '<p class="empty-note">Enter ' + esc(missing) + " to compare.</p>";
-    }
+  function chartShare(items, aria) {
+    var mx = 0;
+    items.forEach(function (i) { mx = Math.max(mx, isNum(i.value) ? i.value : 0); });
+    if (!items.length || mx <= 0) return '<p class="empty-note">No data available.</p>';
+    var rows = items.map(function (i) {
+      var v = isNum(i.value) ? i.value : 0;
+      return '<div class="sbar" title="' + esc(i.label) + ": " + esc(i.text) + '"><span class="b-label">' + esc(i.label) + "</span>" +
+        '<span class="b-track"><i class="b-fill ' + esc(i.cls || "accent") + '" style="width:' + (v / mx * 100).toFixed(1) + '%"></i></span>' +
+        '<span class="b-val">' + esc(i.text) + "</span></div>";
+    }).join("");
+    return '<div class="chart" role="img" aria-label="' + esc(aria || "") + '">' + rows + "</div>";
   }
+"""
 
-  function refreshHistory() {
-    var brokerInput = document.getElementById("historySelect");
-    var scriptInput = document.getElementById("historyScriptSelect");
-    if (currentHistoryMode === "broker" && brokerInput) {
-      var brokerId = resolveHistoryBroker(brokerInput.value);
-      if (brokerId) { hideHistoryHint(); renderHistory(brokerId); }
-      else { showHistoryHint(brokerInput.value); }
-    }
-    if (currentHistoryMode === "script" && scriptInput) {
-      var symbol = resolveHistoryScript(scriptInput.value);
-      if (symbol) { hideHistoryScriptHint(); renderScriptHistory(symbol); }
-      else { showHistoryScriptHint(scriptInput.value); }
-    }
-    if (currentHistoryMode === "compare") {
-      hideHistoryHint();
-      hideHistoryScriptHint();
-      refreshCompare();
-    }
-  }
-
-  function initHistory() {
-    var input = document.getElementById("historySelect");
-    var scriptInput = document.getElementById("historyScriptSelect");
-    if (!input && !scriptInput) return;
-
-    var listEl = document.getElementById("historyBrokerList");
-    if (listEl) {
-      listEl.innerHTML = historyBrokers.map(function (b) {
-        return '<option value="Broker ' + esc(b) + '"></option>';
-      }).join("");
-    }
-    var scriptListEl = document.getElementById("historyScriptList");
-    if (scriptListEl) {
-      scriptListEl.innerHTML = historyScripts.map(function (s) {
-        return '<option value="' + esc(s) + '"></option>';
-      }).join("");
-    }
-
-    if (input) {
-      input.addEventListener("input", refreshHistory);
-      input.addEventListener("change", refreshHistory);
-    }
-    if (scriptInput) {
-      scriptInput.addEventListener("input", refreshHistory);
-      scriptInput.addEventListener("change", refreshHistory);
-    }
-
-    var modeTabs = document.querySelectorAll("#historyModeTabs .period-tab");
-    modeTabs.forEach(function (tab) {
-      tab.addEventListener("click", function () {
-        modeTabs.forEach(function (t) { t.classList.remove("active"); });
-        tab.classList.add("active");
-        currentHistoryMode = tab.getAttribute("data-mode");
-        updateHistoryVisibility();
-        refreshHistory();
-      });
-    });
-
-    var periodTabs = document.querySelectorAll("#historyPeriodTabs .period-tab");
-    periodTabs.forEach(function (tab) {
-      tab.addEventListener("click", function () {
-        periodTabs.forEach(function (t) { t.classList.remove("active"); });
-        tab.classList.add("active");
-        currentHistoryPeriod = tab.getAttribute("data-period");
-        refreshHistory();
-      });
-    });
-
-    updateHistoryVisibility();
-
-    if (input && historyBrokers.length) {
-      input.value = "Broker " + historyBrokers[0];
-    }
-    if (scriptInput && historyScripts.length) {
-      scriptInput.value = historyScripts[0];
-    }
-    refreshHistory();
-  }
-
+JS_TABLES = r"""
   // ---------------------------------------------------------------
-  // Generic client-side row search/filter (search boxes)
-  // ---------------------------------------------------------------
-  function initRowFilters() {
-    var inputs = document.querySelectorAll("input.row-filter");
-    inputs.forEach(function (input) {
-      var targets = (input.getAttribute("data-target") || "")
-        .split(",").map(function (s) { return s.trim(); }).filter(Boolean);
-      var cols = (input.getAttribute("data-cols") || "")
-        .split(",").map(function (s) { return parseInt(s, 10); }).filter(function (n) { return !isNaN(n); });
-      input.addEventListener("input", function () {
-        var q = input.value.trim().toLowerCase();
-        targets.forEach(function (tid) {
-          var table = document.getElementById(tid);
-          if (!table) return;
-          var rows = table.querySelectorAll("tbody tr");
-          rows.forEach(function (row) {
-            if (q === "") {
-              row.style.display = "";
-              return;
-            }
-            var cells = row.querySelectorAll("td");
-            var haystack;
-            if (cols.length) {
-              haystack = cols.map(function (i) { return cells[i] ? cells[i].textContent : ""; }).join(" ");
-            } else {
-              haystack = row.textContent;
-            }
-            row.style.display = haystack.toLowerCase().indexOf(q) === -1 ? "none" : "";
-          });
-        });
-      });
-    });
-  }
-
-  // ---------------------------------------------------------------
-  // Scrollable tables: every table with more than 8 rows is capped to a fixed
-  // height that shows exactly 8 rows (header + 8 body rows), scrollable inside
-  // for the rest, plus a "View All" button underneath that expands it fully
-  // ("Show Less" re-collapses it back to 8 rows). Height is measured from the
-  // actual rendered row sizes so it stays exact regardless of font/content.
+  // Scrollable tables: a table with more than 8 rows is capped to the height of header + 8 body rows
+  // (rest reachable by scrolling) with a "View All" toggle. Heights are measured, so a table inside a
+  // hidden view cannot be measured: those are skipped and sized when their view is first shown.
   // ---------------------------------------------------------------
   var scrollWrapCounter = 0;
 
   function applyTableScrollLimits(root) {
     var scope = (root && root.querySelectorAll) ? root : document;
-    var wraps = (scope.classList && scope.classList.contains("table-wrap"))
-      ? [scope]
-      : scope.querySelectorAll(".table-wrap");
-    wraps.forEach(function (wrap) {
+    var wraps = (scope.classList && scope.classList.contains("table-wrap")) ? [scope] : scope.querySelectorAll(".table-wrap");
+    Array.prototype.forEach.call(wraps, function (wrap) {
+      if (!wrap.getClientRects().length) return;          // hidden view: size it once it is shown
       var table = wrap.querySelector("table");
       if (!table) return;
       var thead = table.querySelector("thead");
@@ -3451,16 +4084,15 @@ REPORT_JS = """
       }
 
       var headH = thead.getBoundingClientRect().height;
-      var rowsH = 0;
-      for (var i = 0; i < 8; i++) {
+      var rowsH = 0, counted = 0;
+      for (var i = 0; i < bodyRows.length && counted < 8; i++) {
+        if (bodyRows[i].style.display === "none") continue;   // rows hidden by a search filter
         rowsH += bodyRows[i].getBoundingClientRect().height;
+        counted++;
       }
       var cappedHeight = Math.ceil(headH + rowsH);
       wrap.setAttribute("data-capped-height", cappedHeight);
-      if (!wrap.id) {
-        scrollWrapCounter += 1;
-        wrap.id = "tblwrap-" + scrollWrapCounter;
-      }
+      if (!wrap.id) { scrollWrapCounter += 1; wrap.id = "tblwrap-" + scrollWrapCounter; }
 
       var total = bodyRows.length;
       var isExpanded = wrap.getAttribute("data-expanded") === "true";
@@ -3475,26 +4107,21 @@ REPORT_JS = """
           btn.textContent = isExpanded ? "Show Less" : ("View All (" + total + " rows)");
         }
       } else {
-        wrap.insertAdjacentHTML(
-          "afterend",
-          '<div class="view-all-wrap"><button type="button" class="view-all-btn" ' +
-          'data-target="' + esc(wrap.id) + '" data-total="' + total + '">' +
-          (isExpanded ? "Show Less" : "View All (" + total + " rows)") + "</button></div>"
-        );
+        wrap.insertAdjacentHTML("afterend",
+          '<div class="view-all-wrap"><button type="button" class="view-all-btn" data-target="' + esc(wrap.id) +
+          '" data-total="' + total + '">' + (isExpanded ? "Show Less" : "View All (" + total + " rows)") + "</button></div>");
       }
     });
   }
 
   function initViewAllButtons() {
-    // Delegated on document (not per-button) so this also works for buttons created
-    // after the fact on the Script Broker Scanner / Broker Historical Analysis tables.
+    // One delegated listener for every present and future button.
     document.addEventListener("click", function (e) {
       var btn = e.target.closest ? e.target.closest(".view-all-btn") : null;
       if (!btn) return;
-      var wrap = document.getElementById(btn.getAttribute("data-target"));
+      var wrap = byId(btn.getAttribute("data-target"));
       if (!wrap) return;
-      var expanded = wrap.getAttribute("data-expanded") === "true";
-      if (expanded) {
+      if (wrap.getAttribute("data-expanded") === "true") {
         wrap.removeAttribute("data-expanded");
         var capped = wrap.getAttribute("data-capped-height");
         wrap.style.maxHeight = capped ? capped + "px" : "";
@@ -3509,27 +4136,47 @@ REPORT_JS = """
     });
   }
 
-  // ---------------------------------------------------------------
-  // Populate each search box's dropdown suggestion list from the values
-  // actually present in the column(s) it filters, so typing (or the native
-  // dropdown arrow) offers real brokers/scripts to pick from.
-  // ---------------------------------------------------------------
-  function initSearchSuggestions(root) {
-    var scope = (root && root.querySelectorAll) ? root : document;
-    scope.querySelectorAll("input.row-filter").forEach(function (input) {
-      var listId = input.getAttribute("list");
-      if (!listId) return;
-      var datalist = document.getElementById(listId);
+  function parseList(attr, asInt) {
+    return (attr || "").split(",").map(function (s) { return s.trim(); })
+      .filter(Boolean).map(function (s) { return asInt ? parseInt(s, 10) : s; })
+      .filter(function (n) { return asInt ? !isNaN(n) : true; });
+  }
+
+  // Client-side row filter for the search boxes.
+  function initRowFilters() {
+    Array.prototype.forEach.call(document.querySelectorAll("input.row-filter"), function (input) {
+      var targets = parseList(input.getAttribute("data-target"), false);
+      var cols = parseList(input.getAttribute("data-cols"), true);
+      input.addEventListener("input", function () {
+        var q = input.value.trim().toLowerCase();
+        targets.forEach(function (tid) {
+          var table = byId(tid);
+          if (!table) return;
+          Array.prototype.forEach.call(table.querySelectorAll("tbody tr"), function (row) {
+            if (q === "") { row.style.display = ""; return; }
+            var cells = row.querySelectorAll("td");
+            var haystack = cols.length
+              ? cols.map(function (i) { return cells[i] ? cells[i].textContent : ""; }).join(" ")
+              : row.textContent;
+            row.style.display = haystack.toLowerCase().indexOf(q) === -1 ? "none" : "";
+          });
+        });
+      });
+    });
+  }
+
+  // Populate each search box's suggestion list from the values actually present in the column(s) it filters.
+  function initSearchSuggestions() {
+    Array.prototype.forEach.call(document.querySelectorAll("input.row-filter"), function (input) {
+      var datalist = byId(input.getAttribute("list") || "");
       if (!datalist) return;
-      var targets = (input.getAttribute("data-target") || "")
-        .split(",").map(function (s) { return s.trim(); }).filter(Boolean);
-      var cols = (input.getAttribute("data-cols") || "")
-        .split(",").map(function (s) { return parseInt(s, 10); }).filter(function (n) { return !isNaN(n); });
+      var targets = parseList(input.getAttribute("data-target"), false);
+      var cols = parseList(input.getAttribute("data-cols"), true);
       var seen = {};
       targets.forEach(function (tid) {
-        var table = document.getElementById(tid);
+        var table = byId(tid);
         if (!table) return;
-        table.querySelectorAll("tbody tr").forEach(function (row) {
+        Array.prototype.forEach.call(table.querySelectorAll("tbody tr"), function (row) {
           var cells = row.querySelectorAll("td");
           var vals = cols.length
             ? cols.map(function (i) { return cells[i] ? cells[i].textContent.trim() : ""; })
@@ -3537,27 +4184,24 @@ REPORT_JS = """
           vals.forEach(function (v) { if (v) seen[v] = true; });
         });
       });
-      var options = Object.keys(seen).sort();
-      datalist.innerHTML = options.map(function (v) { return '<option value="' + esc(v) + '"></option>'; }).join("");
+      datalist.innerHTML = Object.keys(seen).sort().map(function (v) { return '<option value="' + esc(v) + '"></option>'; }).join("");
     });
   }
 
-  // ---------------------------------------------------------------
-  // Generic click-to-sort tables (e.g. Buy Value / Sell Value columns)
-  // ---------------------------------------------------------------
+  // Click-to-sort headers (Buy Value / Sell Value columns).
   function initSortableTables() {
-    document.querySelectorAll("table.sortable-table").forEach(function (table) {
+    Array.prototype.forEach.call(document.querySelectorAll("table.sortable-table"), function (table) {
       var tbody = table.querySelector("tbody");
       if (!tbody) return;
       var headers = table.querySelectorAll("th[data-key]");
-      headers.forEach(function (th) {
+      Array.prototype.forEach.call(headers, function (th) {
         th.addEventListener("click", function () {
           var key = th.getAttribute("data-key");
           var nextDir = th.getAttribute("data-dir") === "desc" ? "asc" : "desc";
-          headers.forEach(function (t) {
+          Array.prototype.forEach.call(headers, function (t) {
             t.removeAttribute("data-dir");
-            var arrow = t.querySelector(".sort-arrow");
-            if (arrow) arrow.innerHTML = "";
+            var a = t.querySelector(".sort-arrow");
+            if (a) a.innerHTML = "";
           });
           th.setAttribute("data-dir", nextDir);
           var arrow = th.querySelector(".sort-arrow");
@@ -3575,157 +4219,605 @@ REPORT_JS = """
       });
     });
   }
+"""
 
+JS_HISTORY = r"""
+  // ---------------------------------------------------------------
+  // Broker Historical Analysis (Broker / Script / Compare / Rankings). Initialised the first time the
+  // view is opened; every selector change only re-renders from the embedded data.
+  // ---------------------------------------------------------------
+  var PERIODS = (window.PERIOD_LABELS && window.PERIOD_LABELS.length) ? window.PERIOD_LABELS : ["1D", "3D", "7D"];
+  var historyBrokers = [];
+  var historyScripts = [];
+  var currentHistoryPeriod = PERIODS[0];
+  var currentHistoryMode = "broker"; // "broker" | "script" | "compare" | "rankings"
+
+  function periodRow(d, period) {
+    var rows = (d && d.by_period) || [];
+    for (var i = 0; i < rows.length; i++) { if (rows[i].Period === period) return rows[i]; }
+    return null;
+  }
+
+  function renderHistoryKpis(d) {
+    var r = periodRow(d, currentHistoryPeriod);
+    if (!r) { setHtml("historyKpis", ""); return; }
+    var p = currentHistoryPeriod;
+    var items = [
+      ["Broker", "Broker " + esc(d.broker)],
+      [p + " Buy Value", fmtMoney(r["Buy Value"])],
+      [p + " Sell Value", fmtMoney(r["Sell Value"])],
+      [p + " Net Value", netBadge(r["Net Value"], false)],
+      [p + " Net Quantity", netBadge(r["Net Quantity"], true)],
+      [p + " Transactions", fmtInt(r["Transactions"])],
+      [p + " Stocks Traded", fmtInt(r["Stocks Traded"])]
+    ];
+    if (isNum(d.accumulation_score)) {
+      items.push(["Accumulation Score", fmtScore(d.accumulation_score) + " / 100"]);
+      items.push(["Persistence Count", esc(d.persistence_count) + "/" + (window.PERIOD_COUNT || PERIODS.length)]);
+      items.push(["Activity Type", activityBadge(d.activity_type)]);
+    }
+    renderMiniKpis("historyKpis", items);
+  }
+
+  function renderHistoryChart(d) {
+    var items = (d.by_period || []).map(function (r) {
+      return { label: r.Period, buy: r["Buy Value"], sell: r["Sell Value"] };
+    });
+    setHtml("historyChart", chartPairs(items, "Buy value versus sell value for each rolling period"));
+  }
+
+  function renderHistoryByPeriod(d) {
+    renderTable("historyByPeriod", d.by_period, [
+      ["Period", "Period", "text"], ["Buy Quantity", "Buy Qty", "int"],
+      ["Sell Quantity", "Sell Qty", "int"], ["Net Quantity", "Net Qty", "netQty"],
+      ["Buy Value", "Buy Value", "money"], ["Sell Value", "Sell Value", "money"],
+      ["Net Value", "Net Value", "net"], ["Transactions", "Txns", "int"],
+      ["Stocks Traded", "Stocks Traded", "int"]
+    ]);
+    var scoreEl = byId("historyAccumulationScore");
+    if (scoreEl) {
+      if (d.accumulation_score !== null && d.accumulation_score !== undefined) {
+        scoreEl.innerHTML = "Recency-weighted accumulation score: <strong>" + Number(d.accumulation_score).toFixed(1) +
+          "</strong> / 100 &nbsp;&middot;&nbsp; Persistence count: <strong>" + esc(d.persistence_count) +
+          "/" + (window.PERIOD_COUNT || PERIODS.length) + "</strong> &nbsp;&middot;&nbsp; " + esc(d.activity_type || "");
+      } else {
+        scoreEl.innerHTML = "";
+      }
+    }
+  }
+
+  function renderHistoryPeriodTables(d, period) {
+    var cols = [
+      ["Rank", "Rank", "int"], ["Symbol", "Symbol", "text"], ["Sector", "Sector", "text"],
+      ["Quantity", "Quantity", "int"], ["Value", "Value", "money"], ["Average Rate", "Avg Rate", "money"]
+    ];
+    renderTable("historyTopPurchased", (d.top_purchased || {})[period] || [], cols);
+    renderTable("historyTopSold", (d.top_sold || {})[period] || [], cols);
+  }
+
+  function renderPersistence(elId, rows) {
+    var cols = [["Symbol", "Symbol", "text"], ["Sector", "Sector", "text"]];
+    PERIODS.forEach(function (p) { cols.push(["Present " + p, p, "bool"]); });
+    cols.push(["Persistence Score", "Score", "int"]);
+    renderTable(elId, rows || [], cols);
+  }
+
+  function renderHistory(brokerId) {
+    var d = window.HISTORY_DATA[String(brokerId)];
+    if (!d) return;
+    renderHistoryKpis(d);
+    renderHistoryChart(d);
+    renderHistoryByPeriod(d);
+    renderHistoryPeriodTables(d, currentHistoryPeriod);
+    renderPersistence("historyPersistBuy", d.persistence && d.persistence.buy);
+    renderPersistence("historyPersistSell", d.persistence && d.persistence.sell);
+  }
+
+  function resolveHistoryBroker(raw) {
+    var q = (raw || "").trim();
+    if (!q) return null;
+    if (window.HISTORY_DATA[q]) return q;
+    var digits = q.replace(/[^0-9]/g, "");          // accepts "12" or "Broker 12"
+    if (digits && window.HISTORY_DATA[digits]) return digits;
+    return null;
+  }
+
+  function showHint(id, text) { var h = byId(id); if (h) { h.hidden = false; h.textContent = text; } }
+  function hideHint(id) { var h = byId(id); if (h) h.hidden = true; }
+
+  function showHistoryHint(query) {
+    var example = historyBrokers.length ? (" Try Broker " + historyBrokers[0] + ".") : "";
+    showHint("historySelectHint", "No broker found for \u201c" + query + "\u201d." + example);
+    clearIds(["historyKpis", "historyChart", "historyByPeriod", "historyTopPurchased", "historyTopSold",
+              "historyPersistBuy", "historyPersistSell", "historyAccumulationScore"]);
+  }
+  function hideHistoryHint() { hideHint("historySelectHint"); }
+
+  // ---- Script side ----
+  function renderScriptHistoryByPeriod(d) {
+    renderTable("historyScriptByPeriod", d.by_period, [
+      ["Period", "Period", "text"], ["Traded Quantity", "Traded Qty", "int"],
+      ["Traded Value", "Traded Value", "money"], ["Average Rate", "Avg Rate", "money"],
+      ["Transactions", "Txns", "int"], ["Buyer Brokers", "Buyer Brokers", "int"],
+      ["Seller Brokers", "Seller Brokers", "int"]
+    ]);
+  }
+
+  function renderScriptHistoryPeriodTables(d, period) {
+    var cols = [
+      ["Rank", "Rank", "int"], ["Broker", "Broker", "broker"],
+      ["Quantity", "Quantity", "int"], ["Value", "Value", "money"], ["Average Rate", "Avg Rate", "money"],
+      ["% of Total Stock Value", "% of Stock Value", "pct"]
+    ];
+    renderTable("historyScriptTopBuyers", (d.top_buyers || {})[period] || [], cols);
+    renderTable("historyScriptTopSellers", (d.top_sellers || {})[period] || [], cols);
+  }
+
+  function renderScriptHistory(symbol) {
+    var d = window.SCRIPT_HISTORY_DATA[symbol];
+    if (!d) return;
+    renderScriptHistoryByPeriod(d);
+    renderScriptHistoryPeriodTables(d, currentHistoryPeriod);
+    var link = byId("historyScannerLink");
+    if (link) link.hidden = !(window.SCANNER_DATA && window.SCANNER_DATA[symbol]);
+  }
+
+  function resolveHistoryScript(raw) {
+    var q = (raw || "").trim();
+    if (!q) return null;
+    if (window.SCRIPT_HISTORY_DATA[q]) return q;
+    var upper = q.toUpperCase();
+    var match = historyScripts.filter(function (s) { return s.toUpperCase() === upper; });
+    return match.length ? match[0] : null;
+  }
+
+  function showHistoryScriptHint(query) {
+    var example = historyScripts.length ? (" Try " + historyScripts[0] + ".") : "";
+    showHint("historyScriptSelectHint", "No script found for \u201c" + query + "\u201d." + example);
+    clearIds(["historyScriptByPeriod", "historyScriptTopBuyers", "historyScriptTopSellers"]);
+  }
+  function hideHistoryScriptHint() { hideHint("historyScriptSelectHint"); }
+
+  // ---- Mode / visibility ----
+  function updateHistoryVisibility() {
+    var m = currentHistoryMode;
+    var isRank = m === "rankings";
+    var showBroker = m === "broker" || m === "compare";
+    var showScript = m === "script" || m === "compare";
+    function setHidden(id, hidden) { var el = byId(id); if (el) el.hidden = hidden; }
+    setHidden("historyBrokerControl", !showBroker);
+    setHidden("historyScriptControl", !showScript);
+    setHidden("historyPeriodRow", isRank);
+    setHidden("historyBrokerPanel", m !== "broker");
+    setHidden("historyScriptPanel", m !== "script");
+    setHidden("historyComparePanel", m !== "compare");
+    setHidden("historyRankingsPanel", !isRank);
+    if (!showBroker) hideHistoryHint();
+    if (!showScript) hideHistoryScriptHint();
+  }
+
+  // ---- Compare Broker & Script (key-value summary) ----
+  function renderCompareTable(brokerId, symbol, period) {
+    var el = byId("historyCompareTable");
+    if (!el) return;
+    var bd = window.HISTORY_DATA[String(brokerId)];
+    var stock = bd && bd.by_stock && bd.by_stock[period] ? bd.by_stock[period][symbol] : null;
+    if (!stock) {
+      var otherPeriods = [];
+      if (bd && bd.by_stock) {
+        PERIODS.forEach(function (p) {
+          if (p !== period && bd.by_stock[p] && bd.by_stock[p][symbol]) otherPeriods.push(p);
+        });
+      }
+      var hint = otherPeriods.length
+        ? (" This broker has recorded activity in " + esc(symbol) + " during: " + esc(otherPeriods.join(", ")) + " &mdash; try switching periods.")
+        : "";
+      el.innerHTML = '<p class="empty-note">Broker ' + esc(brokerId) + " has no recorded trades in " + esc(symbol) +
+        " during the " + esc(period) + " window." + hint + "</p>";
+      return;
+    }
+    var rows = [
+      ["Buy Quantity", fmtCell(stock.buy_quantity, "int")],
+      ["Sell Quantity", fmtCell(stock.sell_quantity, "int")],
+      ["Net Quantity (Buy &minus; Sell)", fmtCell(stock.net_quantity, "netQty")],
+      ["Buy Value", fmtCell(stock.buy_value, "money")],
+      ["Sell Value", fmtCell(stock.sell_value, "money")],
+      ["Net Value (Buy &minus; Sell)", fmtCell(stock.net_value, "net")],
+      ["Average Buy Rate", fmtCell(stock.avg_buy_rate, "money")],
+      ["Average Sell Rate", fmtCell(stock.avg_sell_rate, "money")],
+      ["Buy Transactions", fmtCell(stock.buy_transactions, "int")],
+      ["Sell Transactions", fmtCell(stock.sell_transactions, "int")],
+      ["Position", esc(stock.position || "")]
+    ];
+    var body = rows.map(function (r) {
+      return '<tr><td class="kv-key">' + r[0] + '</td><td class="num">' + r[1] + "</td></tr>";
+    }).join("");
+    el.innerHTML = '<div class="table-wrap" tabindex="0" role="region" aria-label="Scrollable data table">' +
+      '<table class="data-table kv-table"><tbody>' + body + "</tbody></table></div>";
+    applyTableScrollLimits(el);
+  }
+
+  function refreshCompare() {
+    var el = byId("historyCompareTable");
+    var brokerInput = byId("historySelect");
+    var scriptInput = byId("historyScriptSelect");
+    if (!el || !brokerInput || !scriptInput) return;
+    var brokerId = resolveHistoryBroker(brokerInput.value);
+    var symbol = resolveHistoryScript(scriptInput.value);
+    if (brokerId && symbol) {
+      renderCompareTable(brokerId, symbol, currentHistoryPeriod);
+    } else {
+      var missing = !brokerId && !symbol ? "a broker and a script" : (!brokerId ? "a valid broker" : "a valid script");
+      el.innerHTML = '<p class="empty-note">Enter ' + esc(missing) + " to compare.</p>";
+    }
+  }
+
+  function refreshHistory() {
+    var brokerInput = byId("historySelect");
+    var scriptInput = byId("historyScriptSelect");
+    if (currentHistoryMode === "broker" && brokerInput) {
+      var brokerId = resolveHistoryBroker(brokerInput.value);
+      if (brokerId) { hideHistoryHint(); renderHistory(brokerId); } else { showHistoryHint(brokerInput.value); }
+    }
+    if (currentHistoryMode === "script" && scriptInput) {
+      var symbol = resolveHistoryScript(scriptInput.value);
+      if (symbol) { hideHistoryScriptHint(); renderScriptHistory(symbol); } else { showHistoryScriptHint(scriptInput.value); }
+    }
+    if (currentHistoryMode === "compare") {
+      hideHistoryHint();
+      hideHistoryScriptHint();
+      refreshCompare();
+    }
+    if (currentHistoryMode === "rankings") {
+      applyTableScrollLimits(byId("historyRankingsPanel"));
+    }
+  }
+
+  function initHistory() {
+    var input = byId("historySelect");
+    var scriptInput = byId("historyScriptSelect");
+    if (!input && !scriptInput) return;
+
+    historyBrokers = Object.keys(window.HISTORY_DATA || {}).sort(function (a, b) { return Number(a) - Number(b); });
+    historyScripts = Object.keys(window.SCRIPT_HISTORY_DATA || {}).sort();
+
+    setHtml("historyBrokerList", historyBrokers.map(function (b) { return '<option value="Broker ' + esc(b) + '"></option>'; }).join(""));
+    setHtml("historyScriptList", historyScripts.map(function (s) { return '<option value="' + esc(s) + '"></option>'; }).join(""));
+
+    [input, scriptInput].forEach(function (el) {
+      if (!el) return;
+      el.addEventListener("input", refreshHistory);
+      el.addEventListener("change", refreshHistory);
+    });
+
+    var modeTabs = document.querySelectorAll("#historyModeTabs .tab");
+    Array.prototype.forEach.call(modeTabs, function (tab) {
+      tab.addEventListener("click", function () {
+        Array.prototype.forEach.call(modeTabs, function (t) { t.classList.remove("active"); });
+        tab.classList.add("active");
+        currentHistoryMode = tab.getAttribute("data-mode");
+        updateHistoryVisibility();
+        refreshHistory();
+        applyTableScrollLimits(byId("historyPanels"));
+      });
+    });
+
+    var periodTabs = document.querySelectorAll("#historyPeriodTabs .tab");
+    Array.prototype.forEach.call(periodTabs, function (tab) {
+      tab.addEventListener("click", function () {
+        Array.prototype.forEach.call(periodTabs, function (t) { t.classList.remove("active"); });
+        tab.classList.add("active");
+        currentHistoryPeriod = tab.getAttribute("data-period");
+        refreshHistory();
+      });
+    });
+
+    // "Open in Stock Scanner": carry the selected symbol over, then let the link's own #scanner navigation run.
+    var link = byId("historyScannerLink");
+    if (link) {
+      link.addEventListener("click", function () {
+        var sym = resolveHistoryScript(scriptInput && scriptInput.value);
+        if (sym) setScannerSymbol(sym);
+      });
+    }
+
+    updateHistoryVisibility();
+    if (input && historyBrokers.length) input.value = "Broker " + historyBrokers[0];
+    if (scriptInput && historyScripts.length) scriptInput.value = historyScripts[0];
+    refreshHistory();
+  }
+"""
+
+JS_SCANNER = r"""
+  // ---------------------------------------------------------------
+  // Stock / Script Broker Scanner (latest trading date). Reads window.SCANNER_DATA only.
+  // ---------------------------------------------------------------
+  var scannerSymbols = [];
+  var scannerReady = false;
+  var pendingScannerSymbol = null;
+
+  function scannerDefaultSymbol() {
+    var best = null, bestVal = -Infinity;
+    scannerSymbols.forEach(function (s) {
+      var v = window.SCANNER_DATA[s] && window.SCANNER_DATA[s].overview && window.SCANNER_DATA[s].overview.total_traded_value;
+      if (isNum(v) && v > bestVal) { bestVal = v; best = s; }
+    });
+    return best || scannerSymbols[0] || "";
+  }
+
+  function resolveScannerSymbol(raw) {
+    var q = (raw || "").trim();
+    if (!q) return null;
+    if (window.SCANNER_DATA[q]) return q;
+    var upper = q.toUpperCase();
+    var match = scannerSymbols.filter(function (s) { return s.toUpperCase() === upper; });
+    return match.length ? match[0] : null;
+  }
+
+  function renderScanner(symbol) {
+    var d = window.SCANNER_DATA[symbol];
+    if (!d) return;
+    var ov = d.overview || {};
+    renderMiniKpis("scannerOverview", [
+      ["Symbol", esc(symbol)],
+      ["Sector", esc(ov.sector)],
+      ["Total Transactions", fmtInt(ov.total_transactions)],
+      ["Total Quantity", fmtInt(ov.total_quantity)],
+      ["Total Traded Value", fmtMoney(ov.total_traded_value)],
+      ["Average Traded Rate", fmtMoney(ov.average_traded_rate)],
+      ["Highest Traded Rate", fmtMoney(ov.highest_traded_rate)],
+      ["Lowest Traded Rate", fmtMoney(ov.lowest_traded_rate)],
+      ["Active Buyer Brokers", fmtInt(ov.active_buyer_brokers)],
+      ["Active Seller Brokers", fmtInt(ov.active_seller_brokers)]
+    ]);
+
+    renderTable("scannerTopBuyers", d.top_buyer_brokers, [
+      ["Rank", "Rank", "int"], ["Broker", "Broker", "broker"], ["Buy Quantity", "Buy Qty", "int"],
+      ["Buy Value", "Buy Value", "money"], ["Average Buy Rate", "Avg Buy Rate", "money"],
+      ["Transactions", "Txns", "int"], ["% of Total Stock Quantity", "% of Qty", "pct"],
+      ["% of Total Stock Value", "% of Value", "pct"]
+    ]);
+    renderTable("scannerTopSellers", d.top_seller_brokers, [
+      ["Rank", "Rank", "int"], ["Broker", "Broker", "broker"], ["Sell Quantity", "Sell Qty", "int"],
+      ["Sell Value", "Sell Value", "money"], ["Average Sell Rate", "Avg Sell Rate", "money"],
+      ["Transactions", "Txns", "int"], ["% of Total Stock Quantity", "% of Qty", "pct"],
+      ["% of Total Stock Value", "% of Value", "pct"]
+    ]);
+
+    var dm = d.dominance || {};
+    setHtml("scannerDominanceChart", chartShare([
+      { label: "Top buyer", value: dm.top_buyer_broker_share_pct, text: fmtPct(dm.top_buyer_broker_share_pct), cls: "pos" },
+      { label: "Top 3 buyers", value: dm.top_3_buyer_broker_share_pct, text: fmtPct(dm.top_3_buyer_broker_share_pct), cls: "pos" },
+      { label: "Top 10 buyers", value: dm.top_10_buyer_broker_share_pct, text: fmtPct(dm.top_10_buyer_broker_share_pct), cls: "pos" },
+      { label: "Top seller", value: dm.top_seller_broker_share_pct, text: fmtPct(dm.top_seller_broker_share_pct), cls: "neg" },
+      { label: "Top 3 sellers", value: dm.top_3_seller_broker_share_pct, text: fmtPct(dm.top_3_seller_broker_share_pct), cls: "neg" },
+      { label: "Top 10 sellers", value: dm.top_10_seller_broker_share_pct, text: fmtPct(dm.top_10_seller_broker_share_pct), cls: "neg" }
+    ], "Share of the stock's traded value held by its leading buyer and seller brokers"));
+    setHtml("scannerDominance",
+      "Top buyer broker holds <strong>" + fmtPct(dm.top_buyer_broker_share_pct) +
+      "</strong> of stock value; top 3 buyer brokers combined hold <strong>" + fmtPct(dm.top_3_buyer_broker_share_pct) +
+      "</strong>. Top seller broker holds <strong>" + fmtPct(dm.top_seller_broker_share_pct) +
+      "</strong>; top 3 seller brokers combined hold <strong>" + fmtPct(dm.top_3_seller_broker_share_pct) + "</strong>.");
+
+    var vs = d.broker_vs_stock || [];
+    setHtml("scannerVsChart", chartPairs(vs.slice(0, 10).map(function (r) {
+      return { label: "Broker " + r.broker, buy: r.buy_value, sell: r.sell_value };
+    }), "Buy and sell value of the brokers with the largest share of this stock's turnover"));
+    renderTable("scannerBrokerVsStock", vs, [
+      ["broker", "Broker", "broker"], ["buy_value", "Buy Value", "money"], ["sell_value", "Sell Value", "money"],
+      ["net_value", "Net Value", "net"], ["broker_buy_share_pct", "Buy Share %", "pct"],
+      ["broker_sell_share_pct", "Sell Share %", "pct"], ["broker_market_share_pct", "Market Share %", "pct"]
+    ]);
+    renderTable("scannerBalance", d.buyer_seller_balance, [
+      ["Broker", "Broker", "broker"], ["Buy Value", "Buy Value", "money"], ["Sell Value", "Sell Value", "money"],
+      ["Net Value", "Net Value", "net"], ["Buy/Sell Ratio", "Buy/Sell Ratio", "ratio"],
+      ["Net % of Stock Trading Value", "Net % of Stock", "pct"], ["Classification", "Classification", "class"]
+    ]);
+  }
+
+  function refreshScanner() {
+    var input = byId("scannerSelect");
+    if (!input) return;
+    var sym = resolveScannerSymbol(input.value);
+    var body = byId("scannerBody");
+    if (sym) {
+      hideHint("scannerSelectHint");
+      if (body) body.hidden = false;
+      renderScanner(sym);
+    } else {
+      var example = scannerSymbols.length ? (" Try " + scannerSymbols[0] + ".") : "";
+      showHint("scannerSelectHint", "No stock found for \u201c" + input.value + "\u201d on the latest trading date." + example);
+      if (body) body.hidden = true;
+    }
+  }
+
+  function setScannerSymbol(sym) {
+    pendingScannerSymbol = sym;
+    var input = byId("scannerSelect");
+    if (scannerReady && input) { input.value = sym; refreshScanner(); }
+  }
+
+  function initScanner() {
+    var input = byId("scannerSelect");
+    if (!input) return;
+    scannerSymbols = Object.keys(window.SCANNER_DATA || {}).sort();
+    setHtml("scannerList", scannerSymbols.map(function (s) { return '<option value="' + esc(s) + '"></option>'; }).join(""));
+    var count = byId("scannerCount");
+    if (count) count.textContent = scannerSymbols.length + " stocks traded on the latest trading date";
+    input.addEventListener("input", refreshScanner);
+    input.addEventListener("change", refreshScanner);
+    scannerReady = true;
+    input.value = pendingScannerSymbol || scannerDefaultSymbol();
+    refreshScanner();
+  }
+"""
+
+JS_ROUTER = r"""
+  // ---------------------------------------------------------------
+  // Navigation: one hash router for every dashboard view, plus the mobile drawer.
+  // ---------------------------------------------------------------
+  var LEGACY_ALIASES = __LEGACY_ALIASES__;
+  var DEFAULT_VIEW = "overview";
+  var viewEls = {};
+  var navItems = [];
+  var viewInit = { "historical-analysis": initHistory, "scanner": initScanner };
+  var viewInitDone = {};
+  var viewSizedAtWidth = {};
+  var currentView = null;
+
+  function viewFromHash() {
+    var h = (window.location.hash || "").replace(/^#\/?/, "");
+    try { h = decodeURIComponent(h); } catch (e) {}
+    h = h.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(LEGACY_ALIASES, h)) h = LEGACY_ALIASES[h];
+    return Object.prototype.hasOwnProperty.call(viewEls, h) ? h : null;
+  }
+
+  function writeCanonicalHash(name) {
+    if (window.location.hash === "#" + name) return;
+    try { window.history.replaceState(null, "", "#" + name); }
+    catch (e) { window.location.hash = name; }
+  }
+
+  function showView(name, scrollTop) {
+    if (name !== currentView) {
+      Object.keys(viewEls).forEach(function (k) { viewEls[k].hidden = (k !== name); });
+      currentView = name;
+      navItems.forEach(function (a) {
+        var on = a.getAttribute("data-view") === name;
+        a.classList.toggle("active", on);
+        if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+      });
+      var title = byId("currentViewTitle");
+      if (title) title.textContent = viewEls[name].getAttribute("data-title") || "";
+      if (scrollTop) window.scrollTo(0, 0);
+    }
+    if (!viewInitDone[name] && viewInit[name]) { viewInitDone[name] = true; viewInit[name](); }
+    // Size scroll-capped tables once the view is visible (re-size only if the viewport width changed).
+    if (viewSizedAtWidth[name] !== window.innerWidth) {
+      viewSizedAtWidth[name] = window.innerWidth;
+      applyTableScrollLimits(viewEls[name]);
+    }
+    closeDrawer(false);
+  }
+
+  function onHashChange(initial) {
+    var name = viewFromHash();
+    if (!name) { name = DEFAULT_VIEW; writeCanonicalHash(name); }
+    else if (window.location.hash !== "#" + name) { writeCanonicalHash(name); }   // legacy alias -> canonical
+    showView(name, !initial);
+  }
+
+  function initRouter() {
+    Array.prototype.forEach.call(document.querySelectorAll(".view[data-view]"), function (el) {
+      viewEls[el.getAttribute("data-view")] = el;
+    });
+    navItems = Array.prototype.slice.call(document.querySelectorAll(".nav-item[data-view]"));
+    window.addEventListener("hashchange", function () { onHashChange(false); });
+    // Same-hash clicks do not fire hashchange; still close the drawer.
+    Array.prototype.forEach.call(document.querySelectorAll("#sidebar a"), function (a) {
+      a.addEventListener("click", function () { closeDrawer(false); });
+    });
+    onHashChange(true);
+  }
+
+  // ---- mobile drawer ----
+  function drawerOpen() { return document.body.classList.contains("nav-open"); }
+
+  function openDrawer() {
+    document.body.classList.add("nav-open");
+    var t = byId("menuToggle");
+    if (t) { t.setAttribute("aria-expanded", "true"); t.setAttribute("aria-label", "Close navigation menu"); }
+    var first = document.querySelector("#sidebar .nav-item.active") || document.querySelector("#sidebar .nav-item");
+    if (first) first.focus();
+  }
+
+  function closeDrawer(restoreFocus) {
+    if (!drawerOpen()) return;
+    document.body.classList.remove("nav-open");
+    var t = byId("menuToggle");
+    if (t) {
+      t.setAttribute("aria-expanded", "false");
+      t.setAttribute("aria-label", "Open navigation menu");
+      if (restoreFocus) t.focus();
+    }
+  }
+
+  function initDrawer() {
+    var toggle = byId("menuToggle");
+    var scrim = byId("scrim");
+    if (toggle) toggle.addEventListener("click", function () { if (drawerOpen()) closeDrawer(true); else openDrawer(); });
+    if (scrim) scrim.addEventListener("click", function () { closeDrawer(true); });
+    document.addEventListener("keydown", function (e) {
+      if ((e.key === "Escape" || e.key === "Esc") && drawerOpen()) closeDrawer(true);
+    });
+    // A drawer left open must not survive a resize up to the desktop layout.
+    var mq = window.matchMedia ? window.matchMedia("(min-width: 901px)") : null;
+    if (mq) {
+      var onChange = function (ev) { if (ev.matches) closeDrawer(false); };
+      if (mq.addEventListener) mq.addEventListener("change", onChange); else if (mq.addListener) mq.addListener(onChange);
+    }
+  }
+"""
+
+JS_BOOT = r"""
   function initThemeToggle() {
     var root = document.documentElement;
-    var btn = document.getElementById("themeToggle");
+    var btn = byId("themeToggle");
     if (!btn) return;
-
-    function currentTheme() {
-      return root.getAttribute("data-theme") === "light" ? "light" : "dark";
-    }
+    function currentTheme() { return root.getAttribute("data-theme") === "light" ? "light" : "dark"; }
     function applyIcon(theme) {
       btn.innerHTML = theme === "dark" ? "&#9790;" : "&#9728;";
       var label = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
       btn.title = label;
       btn.setAttribute("aria-label", label);
     }
-
     applyIcon(currentTheme());
-
     btn.addEventListener("click", function () {
       var next = currentTheme() === "dark" ? "light" : "dark";
       root.setAttribute("data-theme", next);
       try { localStorage.setItem("nepse-theme", next); } catch (e) {}
       applyIcon(next);
     });
+    // Another NEPSE page (same origin) changed the shared theme: follow it.
+    window.addEventListener("storage", function (e) {
+      if (e.key === "nepse-theme" && (e.newValue === "light" || e.newValue === "dark")) {
+        root.setAttribute("data-theme", e.newValue);
+        applyIcon(e.newValue);
+      }
+    });
   }
 
-  document.addEventListener("DOMContentLoaded", function () {
-    var menuToggle = document.getElementById("menuToggle");
-    var navlinks = document.getElementById("navlinks");
-    if (menuToggle && navlinks) {
-      menuToggle.addEventListener("click", function () { navlinks.classList.toggle("open"); });
-      navlinks.querySelectorAll("a").forEach(function (l) {
-        l.addEventListener("click", function () { navlinks.classList.remove("open"); });
-      });
-    }
+  function boot() {
     initThemeToggle();
-    initHistory();
-    initRowFilters();
-    initSearchSuggestions(document);
+    initDrawer();
     initSortableTables();
-    applyTableScrollLimits(document);
+    initRowFilters();
+    initSearchSuggestions();
     initViewAllButtons();
-    window.addEventListener("resize", function () { applyTableScrollLimits(document); });
-  });
-})();
+    initRouter();
+    var resizeTimer = null;
+    window.addEventListener("resize", function () {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(function () {
+        if (currentView && viewEls[currentView]) {
+          viewSizedAtWidth[currentView] = window.innerWidth;
+          applyTableScrollLimits(viewEls[currentView]);
+        }
+      }, 150);
+    });
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
 """
 
-
-# ## 5.14 Historical Analysis — HTML Shell + Sub-navigation
-#
-# The standalone "Script Broker Scanner" section (analyze_script(), latest trading
-# date only) has been merged into the "Script Only" tab below rather than kept as
-# its own section. Its top-10 buyer/seller broker tables are dropped here since
-# this panel already shows top buyer/seller brokers per selected period; only the
-# non-duplicate parts — overview KPIs, broker-vs-stock comparison, dominance note,
-# and buyer/seller balance — are carried over, driven by the same symbol input
-# used for the rolling-period history (no separate selector).
-
-
-# In[51]:
-
-def build_historical_shell_html() -> str:
-    return """
-    <section id="historical-analysis" class="report-section">
-      <h2>Broker &amp; Script Historical Analysis</h2>
-      <p class="section-note">Look up a broker ID, a stock symbol, or both together to compare rolling-period
-      (1D/3D/7D) activity — buy/sell stats, top traded stocks or top brokers per period, and (for
-      brokers) cross-period persistence. Updates instantly, no page reload.</p>
-
-      <div class="period-tabs" id="historyModeTabs">
-        <button type="button" class="period-tab active" data-mode="broker">Broker Only</button>
-        <button type="button" class="period-tab" data-mode="script">Script Only</button>
-        <button type="button" class="period-tab" data-mode="compare">Compare Broker &amp; Script</button>
-      </div>
-
-      <div class="control-row" id="historyBrokerControl">
-        <label for="historySelect">Select Broker</label>
-        <input type="text" id="historySelect" list="historyBrokerList" value=""
-               placeholder="e.g. Broker 12 or 12" autocomplete="off">
-        <datalist id="historyBrokerList"></datalist>
-      </div>
-      <p id="historySelectHint" class="empty-note" style="display:none;"></p>
-
-      <div class="control-row" id="historyScriptControl" style="display:none;">
-        <label for="historyScriptSelect">Enter Stock Symbol</label>
-        <input type="text" id="historyScriptSelect" list="historyScriptList" value=""
-               placeholder="e.g. Shivm" autocomplete="off">
-        <datalist id="historyScriptList"></datalist>
-      </div>
-      <p id="historyScriptSelectHint" class="empty-note" style="display:none;"></p>
-
-      <div class="period-tabs" id="historyPeriodTabs">
-        <button type="button" class="period-tab active" data-period="1D">1D</button>
-        <button type="button" class="period-tab" data-period="3D">3D</button>
-        <button type="button" class="period-tab" data-period="7D">7D</button>
-      </div>
-
-      <div id="historyPanels" class="history-panels">
-        <div id="historyBrokerPanel">
-          <div class="subblock-title">Broker &mdash; Rolling-Period Activity</div>
-          <div id="historyByPeriod"></div>
-          <p id="historyAccumulationScore" class="section-note"></p>
-          <div class="subblock-title">Top Purchased Stocks (selected period)</div>
-          <div id="historyTopPurchased"></div>
-          <div class="subblock-title">Top Sold Stocks (selected period)</div>
-          <div id="historyTopSold"></div>
-        </div>
-        <div id="historyScriptPanel" style="display:none;">
-          <div class="subblock-title">Script &mdash; Overview (Latest Trading Date)</div>
-          <div id="historyScriptOverview" class="mini-kpis"></div>
-          <div class="subblock-title">Script &mdash; Rolling-Period Activity</div>
-          <div id="historyScriptByPeriod"></div>
-          <div class="subblock-title">Top Buyer Brokers (selected period)</div>
-          <div id="historyScriptTopBuyers"></div>
-          <div class="subblock-title">Top Seller Brokers (selected period)</div>
-          <div id="historyScriptTopSellers"></div>
-          <div class="subblock-title">Broker Buy/Sell Comparison &amp; Share of Total Stock Trading (Latest Trading Date)</div>
-          <div id="historyScriptBrokerVsStock"></div>
-          <p id="historyScriptDominance" class="section-note"></p>
-          <div class="subblock-title">Buyer/Seller Balance Classification (Latest Trading Date)</div>
-          <div id="historyScriptBalance"></div>
-        </div>
-        <div id="historyComparePanel" style="display:none;">
-          <div class="subblock-title">Broker Activity in Selected Script (selected period)</div>
-          <div id="historyCompareTable"></div>
-        </div>
-      </div>
-    </section>
-    """
-
-
-# ## 5.15 Sub-navigation Links
-
-
-# In[52]:
-
-SUBNAV_LINKS = [
-    ("broker-activity", "Broker Activity"),
-    ("concentration", "Concentration"),
-    ("purchase-matrix", "Purchase Matrix"),
-    ("selling-matrix", "Selling Matrix"),
-    ("historical-analysis", "Historical Analysis"),
-    ("sector-analysis", "Sector Analysis"),
-    ("insights", "Insights"),
-    ("methodology", "Methodology"),
-]
-
-
-def build_subnav_html() -> str:
-    links = "".join(f'<a href="#{anchor}">{esc(label)}</a>' for anchor, label in SUBNAV_LINKS)
-    return f'<nav class="subnav">{links}</nav>'
+REPORT_JS = (
+    '(function () {\n  "use strict";\n'
+    + "\n".join([JS_UTILS, JS_CHARTS, JS_TABLES, JS_HISTORY, JS_SCANNER,
+                JS_ROUTER.replace("__LEGACY_ALIASES__", json.dumps(LEGACY_VIEW_ALIASES)), JS_BOOT])
+    + "\n})();\n"
+)
 
 
 # ## 5.16 Full HTML Assembly
@@ -3742,40 +4834,57 @@ def assemble_html_report(latest_date, generated_at, validation_summary: pd.DataF
                           broker_stock_sell_detail: pd.DataFrame, top_10_seller_ids_by_net_value: list,
                           top_buyer_sector_analysis: pd.DataFrame, top_seller_sector_analysis: pd.DataFrame,
                           insights: list, scanner_data: dict, history_data: dict,
-                          script_history_data: dict) -> str:
+                          script_history_data: dict,
+                          broker_activity_score: pd.DataFrame = None,
+                          broker_sector_summary: pd.DataFrame = None,
+                          top_10_active_brokers: pd.DataFrame = None,
+                          cleaning_report: dict = None,
+                          rankings: dict = None) -> str:
     vrow = validation_summary.to_dict(orient="records")[0]
     top_buyer_row = top_10_buyer_brokers.iloc[0].to_dict()
     top_seller_row = top_10_seller_brokers.iloc[0].to_dict()
     top_active_row = broker_summary.sort_values("total_trading_value", ascending=False).iloc[0].to_dict()
+    crosschecks = build_validation_crosschecks(broker_summary, validation_summary)
 
-    site_nav_html = build_site_nav_html()
-    header_html = build_header_html(latest_date, generated_at)
-    kpi_html = build_kpi_section(vrow, top_buyer_row, top_seller_row, top_active_row, combined_top_10_share)
-    activity_html = build_broker_activity_section(top_10_buyer_brokers, top_10_seller_brokers, broker_concentration)
-    concentration_html = build_concentration_section(top_10_broker_concentration, combined_top_10_share)
-    purchase_html = build_purchase_matrix_section(
-        top_buyer_stock_matrix, broker_stock_buy_detail, top_10_buyer_ids_by_net_value
-    )
-    selling_html = build_selling_matrix_section(
-        top_seller_stock_matrix, broker_stock_sell_detail, top_10_seller_ids_by_net_value
-    )
-    sector_html = build_sector_section(top_buyer_sector_analysis, top_seller_sector_analysis)
-    historical_html = build_historical_shell_html()
-    insights_html = build_insights_section(insights)
-    methodology_html = build_methodology_section()
-    subnav_html = build_subnav_html()
+    views = {
+        "overview": build_overview_section(
+            vrow, top_buyer_row, top_seller_row, top_active_row, combined_top_10_share,
+            top_10_buyer_brokers, top_10_seller_brokers, top_10_broker_concentration, latest_date, generated_at),
+        "broker-activity": (
+            build_broker_activity_section(top_10_buyer_brokers, top_10_seller_brokers, broker_concentration)
+            + build_concentration_section(top_10_broker_concentration, combined_top_10_share, top_10_active_brokers)
+            + (build_activity_score_section(broker_activity_score) if broker_activity_score is not None else "")
+        ),
+        "purchase": build_purchase_matrix_section(
+            top_buyer_stock_matrix, broker_stock_buy_detail, top_10_buyer_ids_by_net_value, top_10_buyer_brokers),
+        "selling": build_selling_matrix_section(
+            top_seller_stock_matrix, broker_stock_sell_detail, top_10_seller_ids_by_net_value, top_10_seller_brokers),
+        "sector": build_sector_section(top_buyer_sector_analysis, top_seller_sector_analysis, broker_sector_summary),
+        "historical-analysis": build_historical_shell_html(rankings),
+        "scanner": build_scanner_shell_html(),
+        "intelligence": build_insights_section(insights),
+        "methodology": build_methodology_section(validation_summary, cleaning_report, crosschecks),
+    }
+    assert [h for h, *_ in DASHBOARD_VIEWS] == list(views), "every dashboard view needs a builder"
+    views_html = "".join(view_wrap(h, views[h]) for h, *_ in DASHBOARD_VIEWS)
 
     scanner_json = json.dumps(json_safe(scanner_data))
     history_json = json.dumps(json_safe(history_data))
     script_history_json = json.dumps(json_safe(script_history_data))
     period_count = len(PERIOD_DEFINITIONS)
+    period_labels = json.dumps(list(PERIOD_DEFINITIONS.keys()))
+    # "</" inside inline JSON could end the <script> element early; escape it (JSON stays valid).
+    scanner_json, history_json, script_history_json = (
+        s.replace("</", "<\\/") for s in (scanner_json, history_json, script_history_json)
+    )
 
     html = f"""<!DOCTYPE html>
 <html lang="en" data-theme="dark">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>NEPSE Broker Analysis &mdash; {esc(pd.Timestamp(latest_date).strftime('%Y-%m-%d'))}</title>
+<meta name="color-scheme" content="dark light">
+<title>{esc(PAGE_NAME)} &mdash; {esc(SITE_NAME)} &mdash; {esc(pd.Timestamp(latest_date).strftime('%Y-%m-%d'))}</title>
 <script>
 (function () {{
   try {{
@@ -3789,26 +4898,20 @@ def assemble_html_report(latest_date, generated_at, validation_summary: pd.DataF
 <style>{REPORT_CSS}</style>
 </head>
 <body>
-{site_nav_html}
-<div class="container">
-  {header_html}
-  {kpi_html}
-  {subnav_html}
-  {activity_html}
-  {concentration_html}
-  {purchase_html}
-  {selling_html}
-  {historical_html}
-  {sector_html}
-  {insights_html}
-  {methodology_html}
-  <footer class="report-footer">Generated automatically from NEPSE floorsheet data. For informational purposes only &mdash; not investment advice.</footer>
+{build_site_nav_html()}
+<div class="main">
+  {build_header_html(latest_date, generated_at)}
+  <main class="content" id="content">
+    {views_html}
+    <footer class="report-footer">Generated automatically from NEPSE floorsheet data. For informational purposes only &mdash; not investment advice.</footer>
+  </main>
 </div>
 <script>
 window.SCANNER_DATA = {scanner_json};
 window.HISTORY_DATA = {history_json};
 window.SCRIPT_HISTORY_DATA = {script_history_json};
 window.PERIOD_COUNT = {period_count};
+window.PERIOD_LABELS = {period_labels};
 </script>
 <script>{REPORT_JS}</script>
 </body>
@@ -3822,15 +4925,77 @@ window.PERIOD_COUNT = {period_count};
 
 # In[54]:
 
+def validate_broker_output(path, latest_date) -> dict:
+    """
+    Static validation of the written broker.html. Returns {check name: bool}; raises AssertionError
+    listing every failed check. (Theme switching, drawer behaviour and selector interaction are
+    JavaScript behaviours: this verifies the elements, handlers and storage key they depend on.)
+    """
+    import re as _re
+    path = Path(path)
+    checks = {}
+    exists = path.exists()
+    checks["file exists"] = exists
+    text = path.read_text(encoding="utf-8") if exists else ""
+    checks["file not empty"] = len(text.strip()) > 0
+
+    view_ids = [h for h, *_ in DASHBOARD_VIEWS]
+    checks["9 dashboard views defined"] = len(view_ids) == 9
+    checks["all 9 view sections present"] = all(f'id="view-{h}"' in text for h in view_ids)
+    checks["all 9 sidebar view links present"] = all(f'data-view="{h}"' in text and f'href="#{h}"' in text for h in view_ids)
+
+    checks["external links correct"] = all(
+        _re.search(r'<a class="nav-item site-link[^"]*" href="' + _re.escape(h) + '"', text) for h, *_ in EXTERNAL_REPORT_LINKS
+    ) and [h for h, *_ in EXTERNAL_REPORT_LINKS] == ["index.html", "broker.html", "tech_signal.html"]
+    _side = text[text.index('id="sidebar"'):text.index('id="scrim"')]
+    _ext = _re.findall(r'<a class="nav-item site-link[^"]*" href="([^"]*)"', _side)
+    checks["external links are relative"] = len(_ext) == 3 and all("/" not in h and ":" not in h for h in _ext)
+    checks["broker.html is the active page"] = bool(_re.search(
+        r'<a class="nav-item site-link active" href="broker.html" aria-current="page"', text)) and text.count("site-link active") == 1
+
+    checks["branding present"] = SITE_NAME in text and SITE_SUBTITLE in text
+    checks["latest trading date in header"] = pd.Timestamp(latest_date).strftime("%Y-%m-%d") in text
+    checks["generated timestamp (NPT) in header"] = " NPT</span>" in text
+
+    checks["theme key nepse-theme (read + write)"] = text.count('"nepse-theme"') >= 3 and 'id="themeToggle"' in text
+    checks["mobile drawer elements"] = all(s in text for s in ('id="menuToggle"', 'id="scrim"', "nav-open", "max-width: 900px"))
+    checks["history broker selector"] = all(s in text for s in ('id="historySelect"', 'id="historyBrokerList"', 'id="historyModeTabs"'))
+    checks["stock scanner"] = all(s in text for s in ('id="scannerSelect"', 'id="scannerList"', 'id="scannerBody"'))
+    checks["print rules kept"] = "@media print" in text
+
+    # Embedded JSON must parse.
+    json_ok = True
+    for var in ("SCANNER_DATA", "HISTORY_DATA", "SCRIPT_HISTORY_DATA"):
+        m = _re.search(r"window\." + var + r" = (.*?);\nwindow\.", text, _re.S)
+        try:
+            json.loads(m.group(1)) if m else (_ for _ in ()).throw(ValueError("missing"))
+        except Exception:
+            json_ok = False
+    checks["embedded JSON valid"] = json_ok
+
+    failed = [k for k, v in checks.items() if not v]
+    for k, v in checks.items():
+        print(f"  [{'PASS' if v else 'FAIL'}] {k}")
+    assert not failed, f"broker.html validation failed: {failed}"
+    return checks
+
+
 def generate_broker_html_report() -> dict:
     """
     Build the full standalone NEPSE Broker Analysis HTML report and write it to
-    reports/html_report/YYYY-MM-DD-nepse_broker_analysis.html (date = latest_date,
-    never hardcoded). Returns a small status dict.
+    reports/show/broker.html (fixed filename, overwritten every run;
+    the latest trading date is auto-detected and shown in the header). Returns a small status dict.
     """
+    import time as _time
+    _t0 = _time.time()
     global combined_top_10_share
 
     combined_top_10_share = top_10_broker_concentration["Market Share %"].sum()
+
+    # Every Part 4 helper reads the frame only through get_period_df(n_days, df), i.e. "the last n trading
+    # dates of df". Slicing once to the widest rolling period therefore gives identical results while the
+    # per-broker / per-symbol loops below scan a handful of dates instead of the whole history.
+    period_frame = get_period_df(max(PERIOD_DEFINITIONS.values()), clean_floorsheet_full)
 
     scanner_data = precompute_scanner_data(cleaned_latest_floorsheet)
 
@@ -3838,15 +5003,25 @@ def generate_broker_html_report() -> dict:
         set(int(b) for b in broker_summary["broker"].tolist())
         | set(int(b) for b in broker_accumulation_ranking["Broker"].tolist())
     )
-    history_data = precompute_history_data(history_broker_ids, clean_floorsheet_full, broker_accumulation_ranking)
+    history_data = precompute_history_data(history_broker_ids, period_frame, broker_accumulation_ranking)
+    history_data = add_history_persistence(history_data, history_broker_ids, period_frame)
 
     script_history_symbols = sorted(clean_floorsheet_full["symbol"].dropna().unique().tolist())
-    script_history_data = precompute_script_history_data(script_history_symbols, clean_floorsheet_full)
+    script_history_data = precompute_script_history_data(script_history_symbols, period_frame)
 
     insights = generate_insights(
         cleaned_latest_floorsheet, top_10_buyer_brokers, top_10_seller_brokers,
         broker_activity_score, broker_sector_summary, broker_accumulation_ranking,
     )
+
+    rankings = {
+        "top_10_accumulation_ranking": top_10_accumulation_ranking,
+        "top_10_distribution_ranking": top_10_distribution_ranking,
+        "top_accumulation_by_value": top_accumulation_by_value,
+        "top_accumulation_by_qty": top_accumulation_by_qty,
+        "top_distribution_by_value": top_distribution_by_value,
+        "top_distribution_by_qty": top_distribution_by_qty,
+    }
 
     # pd.Timestamp.now() would be naive server time — on the GitHub Actions runner
     # that's UTC, not Nepal time, so capture it explicitly in Asia/Kathmandu (NPT,
@@ -3861,19 +5036,27 @@ def generate_broker_html_report() -> dict:
         top_seller_stock_matrix, broker_stock_sell_detail, top_10_seller_ids_by_net_value,
         top_buyer_sector_analysis, top_seller_sector_analysis,
         insights, scanner_data, history_data, script_history_data,
+        broker_activity_score=broker_activity_score, broker_sector_summary=broker_sector_summary,
+        top_10_active_brokers=top_10_active_brokers, cleaning_report=cleaning_report, rankings=rankings,
     )
 
-    output_dir = REPORT_OUTPUT_DIR
-    output_dir.mkdir(parents=True, exist_ok=True)
-    filename = f"{pd.Timestamp(latest_date).strftime('%Y-%m-%d')}-nepse_broker_analysis.html"
-    output_path = output_dir / filename
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    output_path = OUTPUT_HTML                      # fixed name: overwritten on every run
     output_path.write_text(html, encoding="utf-8")
+    validation_checks = validate_broker_output(output_path, latest_date)
 
     status = {
         "Latest Date": pd.Timestamp(latest_date).strftime("%Y-%m-%d"),
         "Output Path": str(output_path),
+        "Output Size (bytes)": output_path.stat().st_size,
+        "Output Validation": f"{sum(validation_checks.values())}/{len(validation_checks)} checks passed",
         "Number of Brokers": int(broker_summary["broker"].nunique()),
         "Number of Stocks": int(cleaned_latest_floorsheet["symbol"].nunique()),
+        "Embedded History Brokers": len(history_data),
+        "Embedded Scanner Stocks": len(scanner_data),
+        "Embedded History Stocks": len(script_history_data),
+        "HTML Size (MB)": round(len(html.encode("utf-8")) / 1_048_576, 2),
+        "Part 5 Time (s)": round(_time.time() - _t0, 1),
         "Report Status": "SUCCESS",
     }
     return status
@@ -3885,21 +5068,18 @@ for k, v in _report_status.items():
     print(f"  {k}: {v}")
 
 
+
 # ## Summary of Part 5 Reusable Outputs
 #
 # | Name | Description |
 # |---|---|
-# | `json_safe(obj)` | Recursively makes any DataFrame/dict/numpy/Timestamp value JSON-serializable |
-# | `render_table(rows, columns)` | Generic Python-side HTML table renderer used by every static section |
-# | `build_header_html`, `build_kpi_section` | Report header and KPI-card row |
-# | `build_broker_activity_section` | Top 10 Net Buyers / Sellers tables with market-share column |
-# | `build_purchase_matrix_section`, `build_selling_matrix_section` | Top-10×top-10 matrices + expandable detail tables |
-# | `build_sector_section`, `build_concentration_section` | Sector breakdown and broker concentration tables |
-# | `precompute_scanner_data(df)` | Runs `analyze_script()` for every traded symbol, JSON-ready |
-# | `precompute_history_data(ids, df, ranking)` | Runs `analyze_broker_history()` + period/persistence helpers for every broker, JSON-ready |
-# | `generate_insights(...)` | Produces the Broker Intelligence Summary bullet list |
-# | `REPORT_CSS`, `REPORT_JS` | Embedded stylesheet and vanilla-JS interactivity (selectors, tabs) — no external dependencies |
-# | `assemble_html_report(...)` | Combines every section into the final HTML document |
+# | `DASHBOARD_VIEWS` | The nine dashboard views (hash, label, title, description) driving the sidebar and router |
+# | `view_wrap`, `card`, `kpi_card` | Layout primitives for a view, a card and a KPI tile |
+# | `render_table`, `render_sortable_table`, `render_df_table` | Python-side HTML table renderers |
+# | `chart_diverging`, `chart_pairs`, `chart_share` | Native HTML/CSS bar charts (no libraries) |
+# | `build_*_section` / `build_overview_section` | One builder per dashboard view's content |
+# | `precompute_*`, `add_history_persistence` | Embedded datasets: scanner, broker history (+ persistence), script history |
+# | `generate_insights`, `categorize_insights` | Observations and their presentation grouping |
+# | `REPORT_CSS`, `REPORT_JS` | Embedded stylesheet / vanilla JS, each assembled from small named blocks |
+# | `assemble_html_report(...)` | Combines every view into the final standalone HTML document |
 # | **`generate_broker_html_report()`** | Single entry point — builds everything and writes the dated output file |
-#
-# Running the final cell above both generates the file and prints the required completion summary (Latest Date, Output Path, Number of Brokers, Number of Stocks, Report Status).
