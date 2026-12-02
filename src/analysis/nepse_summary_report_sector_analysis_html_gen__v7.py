@@ -1786,25 +1786,26 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/plotly.js/2.29.1/plotly.min.js"></script>
 <style>
 :root{
-  --bg:#F4F5F7; --surface:#FFFFFF; --surface-2:#F7F8FA; --border:#E3E6EA;
-  --text:#1F2933; --text-muted:#5F6B7A; --text-faint:#8A94A3;
-  --accent:#2B3642; --accent-2:#35608F;
-  --green:#1E7B4F; --green-bg:#EAF4EE; --red:#B3382C; --red-bg:#FAEDEB;
-  --shadow:0 1px 0 rgba(16,24,40,.04);
-  --radius:6px; --nav-h:52px; --side-w:232px;
+  --bg:#F3F5F9; --surface:#FFFFFF; --surface-2:#F7F9FC; --border:#E2E7EF;
+  --text:#0F172A; --text-muted:#526077; --text-faint:#7B8798;
+  --accent:#2563EB; --accent-2:#2563EB;
+  --green:#15803D; --green-bg:#E7F6EC; --red:#B91C1C; --red-bg:#FCEBEB;
+  --shadow:0 1px 2px rgba(15,23,42,.06);
+  --radius:10px; --nav-h:0px; --side-w:248px;
+  --font:Inter,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
 }
 [data-theme="dark"]{
-  --bg:#0A1628; --surface:#101F36; --surface-2:#0D1A2E; --border:#1F3150;
-  --text:#FFFFFF; --text-muted:#A9B6CB; --text-faint:#7F8EA8;
-  --accent:#2DD4BF; --accent-2:#2DD4BF;
-  --green:#2DD4BF; --green-bg:#0E2E32; --red:#F87171; --red-bg:#341A22;
-  --shadow:none;
+  --bg:#0B1220; --surface:#111B2E; --surface-2:#0E1727; --border:#1E2B44;
+  --text:#F1F5F9; --text-muted:#9AA8BF; --text-faint:#6F7F99;
+  --accent:#60A5FA; --accent-2:#60A5FA;
+  --green:#34D399; --green-bg:#0F2C25; --red:#F87171; --red-bg:#331A1F;
+  --shadow:0 1px 2px rgba(0,0,0,.35);
 }
 *{box-sizing:border-box;}
 html{scroll-padding-top:calc(var(--nav-h) + 12px);}
 body{
   margin:0; background:var(--bg); color:var(--text);
-  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  font-family:var(--font);
   font-size:14px; line-height:1.5; -webkit-font-smoothing:antialiased; overflow-x:clip;
 }
 a{color:var(--accent-2);}
@@ -2094,26 +2095,53 @@ footer{padding:26px 0 50px; text-align:center; color:var(--text-faint); font-siz
   a{color:#000; text-decoration:none;}
 }
 
-/* ---------- Unified design system: larger type, flat navy cards ---------- */
+
+/* ---------- Institutional design system v2 ---------- */
+#topnav{display:none;}
+#sidebar{top:0; height:100vh; display:flex; flex-direction:column; padding:18px 14px; background:var(--surface);}
+.sb-brand{display:flex; align-items:center; gap:11px; padding:2px 8px 16px; margin:0 0 14px; border-bottom:1px solid var(--border);}
+.sb-brand b{font-size:12.5px; letter-spacing:.05em; line-height:1.25;}
+.sb-brand span{display:block; font-size:11.5px; font-weight:500; color:var(--text-muted); margin-top:2px;}
+.sb-logo{display:flex!important; align-items:center; justify-content:center; width:38px; height:38px; flex:0 0 38px; margin:0!important;
+  border-radius:9px; background:var(--accent); color:#fff!important; font-size:12px!important; font-weight:800!important; letter-spacing:.04em;}
+[data-theme="dark"] .sb-logo{color:#0B1220!important;}
+.sb-foot{margin-top:auto; padding-top:14px; border-top:1px solid var(--border);}
+.theme-btn{display:flex; align-items:center; gap:9px; width:100%; padding:9px 10px; border:1px solid var(--border); border-radius:var(--radius);
+  background:var(--surface-2); color:var(--text-muted); font:600 13.5px var(--font); cursor:pointer;}
+.theme-btn:hover{color:var(--text); border-color:var(--accent-2);}
+.theme-btn .ico{width:16px; height:16px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round;}
+.sb-link{font-size:14px; padding:9px 10px; border-radius:8px;}
+.sb-group-reports .sb-link[aria-current="page"]{background:var(--accent-2); color:#fff;}
+[data-theme="dark"] .sb-group-reports .sb-link[aria-current="page"]{color:#0B1220;}
+#main{padding:24px 32px 12px;}
 body{font-size:15px;}
-.brand{font-size:16px;}
-.sb-link{font-size:14px; padding:9px 10px;}
-.sb-title{font-size:11.5px;}
-h1.report-title{font-size:26px;}
+h1.report-title{font-size:28px; letter-spacing:-.02em;}
 .view-head h2{font-size:21px;}
+.view-head{margin-bottom:16px;}
+.card{border-radius:12px; box-shadow:var(--shadow); padding:18px;}
 .card-title{font-size:15px;}
-.card-title .muted, .link-more{font-size:13px;}
-.header-meta{font-size:13px;}
-.kpi .lbl{font-size:12px;}
-.kpi .val{font-size:28px;}
+.page-head{align-items:center;}
+.header-meta{font-size:13px; gap:6px 22px;}
+.kpi{border-top:3px solid var(--border);}
+.kpi .lbl{font-size:12px; letter-spacing:.06em;}
+.kpi .val{font-size:28px; font-variant-numeric:tabular-nums;}
 #view-overview .kpi .val{font-size:30px;}
-.kpi .note, .snap-sub{font-size:12.5px;}
-.snap-row, .rank-list li, .obs-list li{font-size:14px;}
-.rank-list .sub{font-size:12.5px;}
+#view-overview .exec-card{border-left:3px solid var(--accent-2);}
+.chart-box-sm{height:300px;}
+.chart-box-lg{height:440px;}
 table.data-table{font-size:14px;}
-table.data-table td{padding:9px 12px;}
-.card{border-radius:10px; box-shadow:none;}
-#topnav{box-shadow:none;}
+table.data-table thead th{position:sticky; top:0; z-index:1;}
+table.data-table td{padding:10px 12px;}
+table.data-table tbody tr:hover{background:color-mix(in srgb, var(--accent-2) 9%, transparent);}
+.header-meta .warn b{color:var(--red);}
+@media(max-width:860px){
+  :root{--nav-h:52px;}
+  #topnav{display:block;}
+  #sidebar{top:var(--nav-h); height:auto;}
+  #main{padding:16px 14px 8px;}
+  h1.report-title{font-size:22px;}
+  .chart-box-sm{height:240px;} .chart-box-lg{height:320px;}
+}
 </style>
 </head>
 <body>
@@ -2123,13 +2151,13 @@ table.data-table td{padding:9px 12px;}
     <div class="brand">NEPSE MARKET INTELLIGENCE <span>&middot; Integrated Market Research Dashboard</span></div>
     <div class="navtools no-print">
       <button class="icon-btn" id="menuToggle" type="button" title="Menu" aria-label="Open report navigation" aria-controls="sidebar" aria-expanded="false">&#9776;</button>
-      <button class="icon-btn" id="themeToggle" type="button" title="Toggle theme" aria-label="Toggle light/dark theme">&#9789;</button>
     </div>
   </div>
 </nav>
 
 <div class="app">
   <aside id="sidebar" class="no-print" aria-label="Report navigation">
+    <div class="sb-brand"><span class="sb-logo" aria-hidden="true">NMI</span><div><b>NEPSE MARKET INTELLIGENCE</b><span>Integrated Market Research Dashboard</span></div></div>
     <div class="sb-group-reports">
       <div class="sb-title">Reports</div>
       <ul class="sb-list" id="sbPages">
@@ -2149,6 +2177,7 @@ table.data-table td{padding:9px 12px;}
       <li><a class="sb-link" href="#market-scanner" data-view="market-scanner"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg> Market Scanner</a></li>
       <li><a class="sb-link" href="#observations" data-view="observations"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h10"/></svg> Observations</a></li>
     </ul>
+    <div class="sb-foot"><button id="themeToggle" class="theme-btn" type="button" title="Toggle theme" aria-label="Toggle light/dark theme"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><span>Light / Dark</span></button></div>
   </aside>
   <div id="scrim" class="no-print"></div>
 
@@ -2382,8 +2411,8 @@ function DataTable(root, opts){
 
 /* ---------------- chart theme + registry ---------------- */
 const THEME_COLORS = {
-  light:{bg:'#FFFFFF', grid:'#E3E6EA', text:'#1F2933', muted:'#5F6B7A', green:'#1E7B4F', red:'#B3382C', accent:'#2B3642'},
-  dark:{bg:'#101F36', grid:'#1F3150', text:'#FFFFFF', muted:'#A9B6CB', green:'#2DD4BF', red:'#F87171', accent:'#2DD4BF'}
+  light:{bg:'#FFFFFF', grid:'#E2E7EF', text:'#0F172A', muted:'#526077', green:'#15803D', red:'#B91C1C', accent:'#2563EB'},
+  dark:{bg:'#111B2E', grid:'#1E2B44', text:'#F1F5F9', muted:'#9AA8BF', green:'#34D399', red:'#F87171', accent:'#60A5FA'}
 };
 function currentTheme(){ return document.documentElement.getAttribute('data-theme')||'light'; }
 const chartRegistry = new Map();
