@@ -1,20 +1,76 @@
+
+# ==========================================
+# DATA ANALYSIS & SCIENTIFIC COMPUTING
+# ==========================================
 pandas
 numpy
+scipy
+matplotlib
+networkx
+
+# ==========================================
+# WEB SCRAPING & HTTP REQUESTS
+# ==========================================
 requests
 beautifulsoup4
 lxml
-matplotlib
-jinja2
-python-dotenv
-openpyxl
-nbconvert
-ipykernel
 selenium
 webdriver-manager
-reportlab
 tenacity
-snowflake-connector-python[pandas]
-pypdf
-networkx
-scipy
+
+# ==========================================
+# DATABASE CONNECTIVITY
+# ==========================================
+psycopg[binary]
 sqlalchemy
+snowflake-connector-python[pandas]
+
+# ==========================================
+# CONFIGURATION & ENVIRONMENT MANAGEMENT
+# ==========================================
+python-dotenv
+pydantic
+pydantic-settings
+
+# ==========================================
+# API DEVELOPMENT
+# ==========================================
+fastapi
+uvicorn[standard]
+httpx
+
+# ==========================================
+# DATA VALIDATION & SERIALIZATION
+# ==========================================
+email-validator
+orjson
+
+# ==========================================
+# REPORT GENERATION & FILE PROCESSING
+# ==========================================
+jinja2
+openpyxl
+reportlab
+pypdf
+
+# ==========================================
+# JUPYTER & NOTEBOOK SUPPORT
+# ==========================================
+jupyter
+ipykernel
+nbconvert
+
+# ==========================================
+# UTILITIES & LOGGING
+# ==========================================
+python-dateutil
+pytz
+tqdm
+colorama
+
+# ==========================================
+# DEVELOPMENT & TESTING
+# ==========================================
+pytest
+pytest-cov
+ruff
