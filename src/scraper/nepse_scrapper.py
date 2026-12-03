@@ -5,7 +5,7 @@
 #   1. Scrape NEPSE market summary from ShareSansar
 #   2. Extract the actual Market Date from ShareSansar
 #   3. Convert the market data into flat format
-#   4. Save / update CSV files
+#   4. Save / update the local historical master CSV
 #   5. Upload data to Snowflake as an optional step
 #
 # IMPORTANT:
@@ -351,9 +351,80 @@ from common.db import engine, check_database_connection
 # ============================================================
 # One row is stored per actual ShareSansar market date.
 # Re-running the scraper for the same date updates that row.
-# No Snowflake or CSV persistence is used.
+# Local CSV persistence is maintained alongside Supabase.
 
 TABLE_NAME = "market_summary"
+
+# Local historical CSV (kept in sync with Supabase).
+LOCAL_DATA_DIR = PROJECT_ROOT / "data" / "raw" / "market_summary"
+LOCAL_CSV_PATH = LOCAL_DATA_DIR / "market_summary.csv"
+
+LOCAL_COLUMNS = [
+    "Date",
+    "NEPSE_Open", "NEPSE_High", "NEPSE_Low", "NEPSE_Close",
+    "NEPSE_Point Change", "NEPSE_Pct Change", "NEPSE_Turnover",
+    "Sensitive_Open", "Sensitive_High", "Sensitive_Low", "Sensitive_Close",
+    "Sensitive_Point Change", "Sensitive_Pct Change", "Sensitive_Turnover",
+    "Float_Open", "Float_High", "Float_Low", "Float_Close",
+    "Float_Point Change", "Float_Pct Change", "Float_Turnover",
+    "Sensitive_Float_Open", "Sensitive_Float_High", "Sensitive_Float_Low",
+    "Sensitive_Float_Close", "Sensitive_Float_Point Change",
+    "Sensitive_Float_Pct Change", "Sensitive_Float_Turnover",
+]
+
+
+def save_market_summary_to_local_csv(dataframe):
+    """
+    Append/update one market-date row in the master local CSV.
+    Historical dates are preserved; reruns update the matching Date row.
+    """
+    if dataframe is None or dataframe.empty:
+        raise ValueError("No market summary data available for local CSV save.")
+
+    LOCAL_DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+    current = dataframe.copy()
+    for column in LOCAL_COLUMNS:
+        if column not in current.columns:
+            current[column] = None
+    current = current[LOCAL_COLUMNS]
+    current["Date"] = pd.to_datetime(current["Date"], errors="raise").dt.strftime("%Y-%m-%d")
+
+    if LOCAL_CSV_PATH.exists():
+        try:
+            existing = pd.read_csv(
+                LOCAL_CSV_PATH,
+                dtype={"Date": str},
+            )
+            for column in LOCAL_COLUMNS:
+                if column not in existing.columns:
+                    existing[column] = None
+            existing = existing[LOCAL_COLUMNS]
+            existing["Date"] = pd.to_datetime(
+                existing["Date"], errors="coerce"
+            ).dt.strftime("%Y-%m-%d")
+            combined = pd.concat([existing, current], ignore_index=True)
+        except (pd.errors.EmptyDataError, pd.errors.ParserError):
+            combined = current
+    else:
+        combined = current
+
+    # One row per actual ShareSansar market date; latest scrape wins.
+    combined = combined.drop_duplicates(subset=["Date"], keep="last")
+    combined = combined[LOCAL_COLUMNS].sort_values(
+        "Date", kind="stable"
+    ).reset_index(drop=True)
+
+    temp_path = LOCAL_CSV_PATH.with_suffix(".csv.tmp")
+    combined.to_csv(temp_path, index=False, encoding="utf-8-sig")
+    temp_path.replace(LOCAL_CSV_PATH)
+
+    print(
+        f"[local] saved market date {current['Date'].iloc[0]} "
+        f"({len(combined)} total historical rows): {LOCAL_CSV_PATH}"
+    )
+    return LOCAL_CSV_PATH
+
 
 # Convert the flattened DataFrame column names to safe PostgreSQL identifiers.
 # Example: "NEPSE_Pct Change" -> "nepse_pct_change"
@@ -367,6 +438,9 @@ def to_db_column(column_name):
 
 if flat_df.empty:
     raise RuntimeError("No market summary data was scraped; nothing to save.")
+
+# Save locally as well as to Supabase. The CSV is a historical master file.
+save_market_summary_to_local_csv(flat_df)
 
 if not check_database_connection():
     raise ConnectionError(

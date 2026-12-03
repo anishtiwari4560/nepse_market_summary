@@ -19,6 +19,93 @@ from selenium.common.exceptions import (
 
 
 # ============================================================
+# LOCAL HISTORICAL CSV CONFIGURATION
+# ============================================================
+
+# This script is expected to live in: <project>/src/scraper/
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+LOCAL_DATA_DIR = PROJECT_ROOT / "data" / "raw" / "historic_stock_data"
+LOCAL_CSV_PATH = LOCAL_DATA_DIR / "historic_stock_data.csv"
+
+# Exact local CSV column order requested.
+LOCAL_COLUMNS = [
+    "S.No", "Symbol", "Conf.", "Open", "High", "Low", "Close", "LTP",
+    "Close - LTP", "Close - LTP %", "VWAP", "Vol", "Prev. Close",
+    "Turnover", "Trans.", "Diff", "Range", "Diff %", "Range %", "VWAP %",
+    "120 Days", "180 Days", "52 Weeks High", "52 Weeks Low", "Market Date",
+    "sector", "Date", "date",
+]
+
+
+def save_historic_data_to_local_csv(out):
+    """
+    Maintain one historical master CSV locally.
+
+    New rows are merged with existing history. The (date, Symbol) pair
+    identifies a stock record, so rerunning the scraper updates that day's
+    record instead of creating duplicates.
+    """
+    if out.empty:
+        print("  No stock rows received; local CSV was not changed.")
+        return 0
+
+    LOCAL_DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+    current = out.copy()
+    # Keep only the requested CSV columns and enforce their exact order.
+    for column in LOCAL_COLUMNS:
+        if column not in current.columns:
+            current[column] = pd.NA
+    current = current[LOCAL_COLUMNS]
+
+    if LOCAL_CSV_PATH.exists():
+        try:
+            existing = pd.read_csv(
+                LOCAL_CSV_PATH,
+                dtype={"Symbol": "string", "date": "string", "Date": "string",
+                       "Market Date": "string"},
+                encoding="utf-8-sig",
+            )
+            for column in LOCAL_COLUMNS:
+                if column not in existing.columns:
+                    existing[column] = pd.NA
+            existing = existing[LOCAL_COLUMNS]
+            combined = pd.concat([existing, current], ignore_index=True)
+        except pd.errors.EmptyDataError:
+            combined = current
+    else:
+        combined = current
+
+    # Normalize the key so dates stored in different string formats match.
+    combined["date"] = pd.to_datetime(
+        combined["date"], errors="coerce"
+    ).dt.strftime("%Y-%m-%d")
+    combined["Symbol"] = combined["Symbol"].astype("string").str.strip()
+
+    invalid_key = combined["date"].isna() | combined["Symbol"].isna() | combined["Symbol"].eq("")
+    if invalid_key.any():
+        bad_count = int(invalid_key.sum())
+        print(f"  [warn] Excluding {bad_count} row(s) with missing date/Symbol from local CSV.")
+        combined = combined.loc[~invalid_key].copy()
+
+    combined = combined.drop_duplicates(
+        subset=["date", "Symbol"], keep="last"
+    )
+    combined = combined.sort_values(
+        ["date", "Symbol"], kind="stable"
+    ).reset_index(drop=True)
+
+    # Atomic replacement protects the existing historical file if writing fails.
+    temp_path = LOCAL_CSV_PATH.with_suffix(".csv.tmp")
+    combined.to_csv(temp_path, index=False, encoding="utf-8-sig")
+    temp_path.replace(LOCAL_CSV_PATH)
+
+    print(f"  Local historical CSV updated: {LOCAL_CSV_PATH}")
+    print(f"  Historical rows in CSV: {len(combined):,}")
+    return len(current)
+
+
+# ============================================================
 # CONFIGURATION
 # ============================================================
 
@@ -1185,9 +1272,13 @@ def main():
         )
 
         # ----------------------------------------------------
-        # Save historic data to Supabase PostgreSQL
+        # Save historic data locally AND to Supabase PostgreSQL
         # ----------------------------------------------------
 
+        save_historic_data_to_local_csv(out)
+
+        # Local CSV is written first, so historical data is preserved
+        # even if the database connection or upsert fails.
         save_historic_data(
             out
         )

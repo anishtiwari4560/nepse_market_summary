@@ -2,14 +2,16 @@
 NEPSE Floorsheet Scraper
 ------------------------
 Scrapes the live floorsheet table from https://www.nepalstock.com/floor-sheet
-and stores every scraped transaction in Supabase PostgreSQL.
+and stores every scraped transaction BOTH locally as CSV and in Supabase.
 
-Database behaviour:
+Storage behaviour:
 1. Uses the existing common/config.py and common/db.py connection setup.
 2. Creates the floorsheet_transactions table automatically if it does not exist.
 3. Upserts each scraped page immediately, using (date, transaction_no) as
-   the unique key. Re-running the scraper will not create duplicate rows.
-4. No Snowflake integration and no CSV-based historic-data storage.
+   the unique key. Re-running the scraper will not create duplicate DB rows.
+4. Saves each scraped page locally immediately, so progress survives failures.
+5. Local daily CSV files are merged and de-duplicated by (date, transaction_no).
+6. No Snowflake integration.
 
 Expected project layout (adjust parents[2] below if you place the file
 somewhere else):
@@ -60,6 +62,12 @@ sys.path.append(str(Path(__file__).resolve().parent))
 from sector_mapping import SECTOR_MAPPING  # noqa: E402
 
 TABLE_NAME = "floorsheet_transactions"
+LOCAL_DATA_DIR = PROJECT_ROOT / "data" / "raw" / "historic_stock_data"
+LOCAL_CSV_PATH = LOCAL_DATA_DIR / "historic_floorsheet_data.csv"
+LOCAL_COLUMNS = [
+    "date", "transaction_no", "symbol", "sector", "buyer", "seller",
+    "quantity", "rate", "amount",
+]
 
 
 def create_floorsheet_table():
@@ -146,6 +154,70 @@ def save_page_to_database(page_df):
         connection.execute(upsert_sql, payload)
     print(f"  [database] upserted {len(payload)} row(s) into {TABLE_NAME}")
     return len(payload)
+
+
+def save_page_to_local_csv(page_df, trade_date=None):
+    """
+    Save/update all floorsheet transactions in one master historical CSV.
+    Existing historical rows are preserved and duplicates are resolved by
+    (date, transaction_no). The output column order is fixed.
+    """
+    if page_df is None or page_df.empty:
+        return 0
+
+    LOCAL_DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+    current = page_df.copy()
+    for column in LOCAL_COLUMNS:
+        if column not in current.columns:
+            current[column] = None
+    current = current[LOCAL_COLUMNS]
+
+    current["date"] = pd.to_datetime(
+        current["date"], errors="coerce"
+    ).dt.strftime("%Y-%m-%d")
+    current["transaction_no"] = current["transaction_no"].astype(str).str.strip()
+
+    if LOCAL_CSV_PATH.exists():
+        try:
+            existing = pd.read_csv(
+                LOCAL_CSV_PATH,
+                dtype={"date": str, "transaction_no": str, "symbol": str},
+            )
+            for column in LOCAL_COLUMNS:
+                if column not in existing.columns:
+                    existing[column] = None
+            existing = existing[LOCAL_COLUMNS]
+            existing["date"] = pd.to_datetime(
+                existing["date"], errors="coerce"
+            ).dt.strftime("%Y-%m-%d")
+            existing["transaction_no"] = existing["transaction_no"].astype(str).str.strip()
+            combined = pd.concat([existing, current], ignore_index=True)
+        except (pd.errors.EmptyDataError, pd.errors.ParserError):
+            combined = current
+    else:
+        combined = current
+
+    combined = combined.drop_duplicates(
+        subset=["date", "transaction_no"], keep="last"
+    )
+
+    for column in ("quantity", "rate", "amount"):
+        combined[column] = pd.to_numeric(combined[column], errors="coerce")
+
+    combined = combined[LOCAL_COLUMNS].sort_values(
+        by=["date", "transaction_no"], kind="stable"
+    ).reset_index(drop=True)
+
+    temp_path = LOCAL_CSV_PATH.with_suffix(".csv.tmp")
+    combined.to_csv(temp_path, index=False, encoding="utf-8-sig")
+    temp_path.replace(LOCAL_CSV_PATH)
+
+    print(
+        f"  [local] saved/updated {len(current)} scraped row(s); "
+        f"{len(combined)} total historical row(s): {LOCAL_CSV_PATH}"
+    )
+    return len(current)
 
 
 if not check_database_connection():
@@ -718,8 +790,10 @@ while True:
     print(f"Page {page_number}: extracted {len(df_page)} rows | "
           f"first transaction: {first_txn} | last transaction: {last_txn}")
 
-    # Save each page immediately so progress survives a later scraper failure.
+    # Save each page immediately to BOTH destinations. This preserves progress
+    # locally and in Supabase if a later page fails.
     save_page_to_database(df_page)
+    save_page_to_local_csv(df_page, trade_date)
     all_pages.append(df_page)
 
     old_transaction = get_first_transaction_no(driver)
@@ -785,7 +859,7 @@ driver.quit()
 
 
 # ==================================================
-# 6. BUILD RUN SUMMARY (DATA IS ALREADY IN SUPABASE)
+# 6. BUILD RUN SUMMARY (DATA IS ALREADY SAVED LOCALLY AND IN SUPABASE)
 # ==================================================
 
 if all_pages:
@@ -810,5 +884,7 @@ print("Total pages scraped:", page_number)
 print("Total rows scraped this run:", len(df))
 print("Total columns:", len(df.columns))
 print(f"\nDatabase table: public.{TABLE_NAME}")
+print(f"Local CSV: {LOCAL_CSV_PATH}")
+
 print("\nDataFrame preview:")
 print(df.head())
