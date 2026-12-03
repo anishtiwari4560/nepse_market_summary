@@ -788,11 +788,7 @@ def transform_data(df):
             ).round(2),
 
             "Close - LTP %": (
-                (
-                    (close - ltp)
-                    / ltp
-                )
-                * 100
+                ((close - ltp) / ltp.where(ltp != 0)) * 100
             ).round(2),
 
             "VWAP": vwap,
@@ -819,28 +815,28 @@ def transform_data(df):
                 high - low
             ).round(2),
 
+            # Percentage change is always calculated from Previous Day Close.
+            # If Previous Day Close is zero, the percentage is mathematically
+            # undefined; use 0.00 as a numeric placeholder and explain it in
+            # the accompanying status column so the field is never blank.
             "Diff %": (
-                (
-                    (close - prev_close)
-                    / prev_close
-                )
-                * 100
-            ).round(2),
+                (((close - prev_close) / prev_close.where(prev_close != 0)) * 100)
+                .replace([float("inf"), float("-inf")], pd.NA)
+                .fillna(0)
+                .round(2)
+            ),
+
+            "Diff % Status": (
+                prev_close.eq(0)
+                .map({True: "N/A - Previous Day Close is 0", False: "Calculated"})
+            ),
 
             "Range %": (
-                (
-                    (high - low)
-                    / low
-                )
-                * 100
+                ((high - low) / low.where(low != 0)) * 100
             ).round(2),
 
             "VWAP %": (
-                (
-                    (close - vwap)
-                    / vwap
-                )
-                * 100
+                ((close - vwap) / vwap.where(vwap != 0)) * 100
             ).round(2),
 
             "120 Days": pd.NA,
@@ -869,140 +865,237 @@ def transform_data(df):
 
 
 # ============================================================
-# MERGE WITH HISTORIC CSV
+# SAVE HISTORIC DATA TO SUPABASE POSTGRESQL
 # ============================================================
 
 def save_historic_data(out):
+    """
+    Save transformed NEPSE stock rows to Supabase PostgreSQL.
 
-    print(
-        "Updating historic stock data..."
-    )
+    Table:
+        public.historic_stock_data
 
-    # Same project-root logic as original script
-    PROJECT_ROOT = (
-        Path(__file__)
-        .resolve()
-        .parents[2]
-    )
+    Unique key:
+        (date, Symbol)
 
-    CSV_PATH = (
-        PROJECT_ROOT
-        / "data"
-        / "raw"
-        / "historic_stock_data"
-        / "historic_stock_data.csv"
-    )
+    Behaviour:
+        - Creates the table if it does not exist.
+        - Adds newly introduced columns to an existing table.
+        - Inserts new (date, Symbol) records.
+        - UPDATES existing records when the same (date, Symbol) is scraped again.
+    """
 
-    CSV_PATH.parent.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
+    from decimal import Decimal, InvalidOperation
+    from sqlalchemy import text
 
-    print(
-        f"Historic CSV path: {CSV_PATH}"
-    )
+    # Resolve project root for the shared common/db.py module.
+    project_root = Path(__file__).resolve().parents[2]
+    if str(project_root) not in sys.path:
+        sys.path.insert(0, str(project_root))
 
-    if CSV_PATH.exists():
+    try:
+        from common.db import engine, check_database_connection
+    except ImportError as exc:
+        raise RuntimeError(
+            "Could not import common.db. Confirm that this script is located "
+            "inside the project and common/db.py exists."
+        ) from exc
 
-        print(
-            "Existing historic CSV found."
+    table_name = "historic_stock_data"
+
+    print("Saving historic stock data to Supabase PostgreSQL...")
+
+    if out.empty:
+        print("  No stock rows received; nothing to save.")
+        return 0
+
+    required_keys = {"date", "Symbol"}
+    missing_keys = required_keys.difference(out.columns)
+    if missing_keys:
+        raise RuntimeError(
+            f"Output is missing required key columns: {sorted(missing_keys)}"
         )
 
-        existing_df = pd.read_csv(
-            CSV_PATH
+    # Normalize key values before preparing database records.
+    out = out.copy()
+    out["Symbol"] = out["Symbol"].astype("string").str.strip()
+    out["date"] = pd.to_datetime(out["date"], errors="coerce").dt.date
+
+    invalid_keys = out["date"].isna() | out["Symbol"].isna() | out["Symbol"].eq("")
+    if invalid_keys.any():
+        examples = out.loc[invalid_keys, ["date", "Symbol"]].head(5)
+        raise RuntimeError(
+            "Some scraped rows have a missing/invalid date or Symbol. "
+            f"Examples:\n{examples.to_string(index=False)}"
         )
 
-        if (
-            "date" in existing_df.columns
-            and
-            "Symbol" in existing_df.columns
-        ):
+    if not check_database_connection():
+        raise RuntimeError(
+            "Could not connect to Supabase PostgreSQL. Check DATABASE_URL "
+            "and the network/database status."
+        )
 
-            existing_keys = set(
-                zip(
-                    existing_df[
-                        "date"
-                    ].astype(str),
+    date_columns = {"date", "Date", "Market Date"}
+    numeric_columns = {
+        "S.No", "Open", "High", "Low", "Close", "LTP",
+        "Close - LTP", "Close - LTP %", "VWAP", "Vol",
+        "Prev. Close", "Turnover", "Trans.", "Diff", "Range",
+        "Diff %", "Diff % Status", "Range %", "VWAP %",
+        "120 Days", "180 Days", "52 Weeks High", "52 Weeks Low",
+    }
 
-                    existing_df[
-                        "Symbol"
-                    ].astype(str),
+    def quote_identifier(identifier):
+        return '"' + str(identifier).replace('"', '""') + '"'
+
+    def sql_type(column):
+        if column in date_columns:
+            return "DATE"
+        if column in numeric_columns:
+            return "NUMERIC(24, 6)"
+        return "TEXT"
+
+    # Create the table on first run.
+    column_definitions = []
+    for column in out.columns:
+        quoted = quote_identifier(column)
+        if column == "date":
+            column_definitions.append(f"{quoted} DATE NOT NULL")
+        elif column == "Symbol":
+            column_definitions.append(f"{quoted} TEXT NOT NULL")
+        else:
+            column_definitions.append(f"{quoted} {sql_type(column)}")
+
+    create_table_sql = text(
+        f'CREATE TABLE IF NOT EXISTS public.{quote_identifier(table_name)} '
+        f'({", ".join(column_definitions)})'
+    )
+
+    # Existing tables are not changed by CREATE TABLE IF NOT EXISTS.
+    # Therefore add any columns that may have been introduced since the
+    # table was first created.
+    add_column_statements = []
+    for column in out.columns:
+        if column not in {"date", "Symbol"}:
+            add_column_statements.append(
+                text(
+                    f'ALTER TABLE public.{quote_identifier(table_name)} '
+                    f'ADD COLUMN IF NOT EXISTS {quote_identifier(column)} '
+                    f'{sql_type(column)}'
                 )
             )
 
-            is_new = ~out.apply(
-                lambda r:
-                    (
-                        str(r["date"]),
-                        str(r["Symbol"]),
-                    )
-                    in existing_keys,
-                axis=1,
-            )
+    # Build an upsert. All non-key columns are refreshed on a rerun.
+    insert_columns = list(out.columns)
+    columns_sql = ", ".join(quote_identifier(c) for c in insert_columns)
+    values_sql = ", ".join(f":v{i}" for i in range(len(insert_columns)))
 
-            already_present = (
-                ~is_new
-            ).sum()
-
-            new_rows = is_new.sum()
-
-            print(
-                f"  {already_present} "
-                "row(s) already present — skipped."
-            )
-
-            print(
-                f"  {new_rows} "
-                "new row(s) will be appended."
-            )
-
-            merged_df = pd.concat(
-                [
-                    existing_df,
-                    out[is_new],
-                ],
-                ignore_index=True,
-            )
-
-        else:
-
-            print(
-                "  [warn] Existing CSV does "
-                "not contain date/Symbol columns."
-            )
-
-            merged_df = pd.concat(
-                [
-                    existing_df,
-                    out,
-                ],
-                ignore_index=True,
-            )
-
-    else:
-
-        print(
-            "  No existing historic CSV found "
-            "— creating a new one."
+    update_columns = [c for c in insert_columns if c not in {"date", "Symbol"}]
+    if update_columns:
+        update_sql = ", ".join(
+            f'{quote_identifier(c)} = EXCLUDED.{quote_identifier(c)}'
+            for c in update_columns
         )
+        conflict_action = f"DO UPDATE SET {update_sql}"
+    else:
+        conflict_action = "DO NOTHING"
 
-        merged_df = out
-
-    merged_df.to_csv(
-        CSV_PATH,
-        index=False,
+    upsert_sql = text(
+        f'INSERT INTO public.{quote_identifier(table_name)} '
+        f'({columns_sql}) VALUES ({values_sql}) '
+        f'ON CONFLICT ("date", "Symbol") {conflict_action}'
     )
 
-    print(
-        f"Saved to: {CSV_PATH}"
-    )
+    def to_database_value(value, column):
+        if pd.isna(value):
+            return None
 
-    print(
-        f"Total rows in historic file: "
-        f"{len(merged_df)}"
-    )
+        if column in date_columns:
+            parsed = pd.to_datetime(value, errors="coerce")
+            return None if pd.isna(parsed) else parsed.date()
 
-    return CSV_PATH
+        if column in numeric_columns:
+            try:
+                cleaned = str(value).replace(",", "").strip()
+                if not cleaned:
+                    return None
+
+                number = Decimal(cleaned)
+
+                # PostgreSQL NUMERIC cannot accept Infinity/NaN from this
+                # scraper. Treat undefined percentages as SQL NULL.
+                if not number.is_finite():
+                    return None
+
+                return number
+            except (InvalidOperation, ValueError, TypeError):
+                return None
+
+        return str(value).strip() if column == "Symbol" else str(value)
+
+    records = []
+    for row in out.itertuples(index=False, name=None):
+        records.append({
+            f"v{i}": to_database_value(row[i], column)
+            for i, column in enumerate(insert_columns)
+        })
+
+    try:
+        with engine.begin() as connection:
+            connection.execute(create_table_sql)
+
+            for statement in add_column_statements:
+                connection.execute(statement)
+
+            # Ensure the conflict target exists even if the table was
+            # originally created outside this script.
+            connection.execute(text(
+                f'CREATE UNIQUE INDEX IF NOT EXISTS '
+                f'"ux_{table_name}_date_symbol" '
+                f'ON public.{quote_identifier(table_name)} ("date", "Symbol")'
+            ))
+
+            batch_size = 500
+            for offset in range(0, len(records), batch_size):
+                batch = records[offset:offset + batch_size]
+                connection.execute(upsert_sql, batch)
+
+            # Verify that the table contains rows for the scraped market dates.
+            market_dates = sorted(set(out["date"].tolist()))
+            verification = []
+            for market_date in market_dates:
+                row_count = connection.execute(
+                    text(
+                        f'SELECT COUNT(*) FROM public.{quote_identifier(table_name)} '
+                        f'WHERE "date" = :market_date'
+                    ),
+                    {"market_date": market_date},
+                ).scalar_one()
+                verification.append({
+                    "date": market_date,
+                    "row_count": row_count,
+                })
+
+        print(f"  Scraped rows: {len(records):,}")
+        print(f"  Market date(s): {', '.join(str(d) for d in market_dates)}")
+        print("  Upsert completed: new rows inserted and existing rows refreshed.")
+        print(f'  Destination: public."{table_name}"')
+        print("  Database verification:")
+        for item in verification:
+            print(f'    {item["date"]}: {item["row_count"]:,} row(s) in table')
+
+        if not verification:
+            raise RuntimeError(
+                "The upsert ran but verification found no records for the "
+                "scraped market date(s). Check the table schema and database target."
+            )
+
+        return len(records)
+
+    except Exception as exc:
+        raise RuntimeError(
+            f"Failed to write stock data to public.{table_name}: "
+            f"{type(exc).__name__}: {exc}"
+        ) from exc
 
 
 # ============================================================
@@ -1092,7 +1185,7 @@ def main():
         )
 
         # ----------------------------------------------------
-        # Save historic data
+        # Save historic data to Supabase PostgreSQL
         # ----------------------------------------------------
 
         save_historic_data(

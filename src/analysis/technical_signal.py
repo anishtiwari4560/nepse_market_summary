@@ -1742,34 +1742,37 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 <title>Technical Analysis | NEPSE Market Intelligence</title>
 <meta name="description" content="Technical analysis lookup (RSI, MACD, support/resistance, Fibonacci) for NEPSE, any stock or any sector on the Nepal Stock Exchange.">
 <meta name="robots" content="index, follow">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/plotly.js/2.29.1/plotly.min.js"></script>
 <style>
-/* ===== NMI design system: tokens (identical across all three reports) ===== */
+/* ===== NMI design system: tokens (shared by Market Summary / Broker / Technical) ===== */
 :root{
-  --bg:#F4F6FA; --surface:#FFFFFF; --surface-2:#F6F8FB; --border:#DDE3EC;
-  --text:#0F2340; --text-muted:#566480; --text-faint:#7A869B;
-  --accent:#0E9F8A; --accent-2:#0E9F8A; --accent-bg:rgba(14,159,138,.10);
-  --green:#12896F; --green-bg:rgba(18,137,111,.10);
-  --red:#C93C37; --red-bg:rgba(201,60,55,.10);
-  --neutral:#8A99B3; --float:0 8px 24px rgba(15,35,64,.15);
+  --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#F8FAFC; --border:#E2E8F0;
+  --text:#16324F; --text-muted:#667085; --text-faint:#8391A7;
+  --accent:#2C5580; --accent-2:#2C5580; --accent-bg:rgba(44,85,128,.09);
+  --blue:#2C5580; --blue-bg:rgba(44,85,128,.09);
+  --green:#198754; --green-bg:#EAF6EF; --red:#C0392B; --red-bg:#FBEDEA;
+  --float:0 8px 24px rgba(22,50,79,.14);
   --radius:12px; --nav-h:60px;
 }
 [data-theme="dark"]{
-  --bg:#0A1424; --surface:#101C32; --surface-2:#0C1729; --border:#1E2D48;
-  --text:#F1F5FB; --text-muted:#A3B1C6; --text-faint:#8392AD;
-  --accent:#2DD4BF; --accent-2:#2DD4BF; --accent-bg:rgba(45,212,191,.12);
-  --green:#2DD4A8; --green-bg:rgba(45,212,168,.12);
-  --red:#F4635F; --red-bg:rgba(244,99,95,.12);
-  --neutral:#5E7194; --float:0 8px 24px rgba(0,0,0,.45);
+  --bg:#0B1220; --surface:#111A2B; --surface-2:#0F1729; --border:#22304A;
+  --text:#E7ECF3; --text-muted:#9BA9BF; --text-faint:#7384A0;
+  --accent:#5B9BD5; --accent-2:#7FB3E8; --accent-bg:rgba(91,155,213,.14);
+  --blue:#5B9BD5; --blue-bg:rgba(91,155,213,.14);
+  --green:#3DDC84; --green-bg:rgba(61,220,132,.12); --red:#FF6B6B; --red-bg:rgba(255,107,107,.12);
+  --float:0 8px 24px rgba(0,0,0,.5);
 }
 *{box-sizing:border-box;}
 html{scroll-behavior:smooth;}
 body{
   margin:0; background:var(--bg); color:var(--text);
-  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
   font-size:15px; line-height:1.5; -webkit-font-smoothing:antialiased; font-variant-numeric:tabular-nums;
 }
-a{color:var(--accent);}
+a{color:var(--accent-2);}
 .container{max-width:1240px; margin:0 auto; padding:0 24px;}
 
 /* ===== Shell: sidebar ===== */
@@ -1780,20 +1783,22 @@ a{color:var(--accent);}
 }
 .sb-brand{display:flex; align-items:center; gap:12px; padding:22px 20px 20px; border-bottom:1px solid var(--border);}
 .sb-logo{
-  flex:none; width:38px; height:38px; border-radius:10px; background:var(--accent); color:#06121F;
+  flex:none; width:38px; height:38px; border-radius:10px; background:var(--accent); color:#071120;
   display:flex; align-items:center; justify-content:center; font-weight:800; font-size:13px; letter-spacing:.02em;
 }
+[data-theme="light"] .sb-logo{color:#FFFFFF;}
 .sb-title{font-weight:800; font-size:13.5px; letter-spacing:.05em; line-height:1.25; color:var(--text);}
 .sb-sub{font-size:12.5px; color:var(--text-muted); margin-top:3px; line-height:1.3;}
 .sb-group{padding:18px 12px 4px;}
 .sb-group-label{font-size:12.5px; font-weight:700; letter-spacing:.09em; color:var(--text-faint); padding:0 12px 8px; text-transform:uppercase;}
 .sb-link{
-  display:flex; align-items:center; padding:10px 12px; margin-bottom:2px;
+  display:flex; align-items:center; gap:12px; padding:10px 12px; margin-bottom:2px;
   border-radius:8px; border-left:3px solid transparent;
-  font-size:14px; font-weight:600; color:var(--text-muted); text-decoration:none; transition:.15s;
+  font-size:14px; font-weight:600; color:var(--text-muted); text-decoration:none; transition:background .15s,color .15s;
 }
+.sb-link .ic{flex:none; width:18px; height:18px;}
 .sb-link:hover{background:var(--surface-2); color:var(--text);}
-.sb-link.active{background:var(--accent-bg); color:var(--accent); border-left-color:var(--accent);}
+.sb-link.active{background:var(--accent-bg); color:var(--accent-2); border-left-color:var(--accent);}
 .content{margin-left:260px; min-width:0;}
 .navtools{display:flex; align-items:center; gap:8px;}
 .icon-btn{
@@ -1802,6 +1807,10 @@ a{color:var(--accent);}
   cursor:pointer; font-size:16px;
 }
 .icon-btn:hover{border-color:var(--accent);}
+.icon-btn svg{width:18px; height:18px;}
+#themeToggle .ic-moon{display:none;}
+[data-theme="light"] #themeToggle .ic-sun{display:none;}
+[data-theme="light"] #themeToggle .ic-moon{display:block;}
 #mobilebar{display:none;}
 #sbOverlay{display:none;}
 @media(max-width:860px){
@@ -1830,6 +1839,7 @@ main.container{padding-top:16px; padding-bottom:56px;}
 .sec-title{margin:0 0 14px; font-size:17px; font-weight:700; color:var(--text); letter-spacing:-.005em;}
 .lbl{font-size:12.5px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; color:var(--text-muted);}
 .na{color:var(--text-faint); font-size:14px;}
+.pos{color:var(--green);} .neg{color:var(--red);} .flat{color:var(--text-muted);}
 .warn-box{background:var(--red-bg); color:var(--red); border-radius:10px; padding:12px 16px; font-size:14px; margin-bottom:14px;}
 .note{border:1px dashed var(--border); border-radius:10px; padding:12px 16px; font-size:14px; color:var(--text-muted);}
 .foot-note{font-size:13px; color:var(--text-faint); padding:2px 4px 0; line-height:1.55;}
@@ -1837,57 +1847,117 @@ main.container{padding-top:16px; padding-bottom:56px;}
 .tech-badge{display:inline-block; padding:3px 12px; border-radius:999px; font-weight:700; font-size:13px; white-space:nowrap;}
 .tech-badge.tone-pos{background:var(--green-bg); color:var(--green);}
 .tech-badge.tone-neg{background:var(--red-bg); color:var(--red);}
-.tech-badge.tone-neutral{background:var(--surface-2); color:var(--text-muted); border:1px solid var(--border);}
-.kind-badge{display:inline-block; font-size:12.5px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; padding:3px 10px; border-radius:999px; background:var(--accent-bg); color:var(--accent);}
+.tech-badge.tone-neutral{background:var(--blue-bg); color:var(--blue);}
+.kind-badge{display:inline-block; font-size:12.5px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; padding:3px 10px; border-radius:999px; background:var(--blue-bg); color:var(--blue);}
+.tech-row{display:flex; justify-content:space-between; align-items:center; gap:10px; padding:7px 0; font-size:15px;}
+.tech-row > span:first-child{color:var(--text-muted);}
+.tech-row b{font-size:16px; color:var(--text);}
+.legend{display:flex; flex-wrap:wrap; gap:6px 16px; font-size:13px; color:var(--text-muted);}
+.legend i{display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:6px; vertical-align:-1px;}
+
+/* ===== Tables (shared) ===== */
+.tbl-wrap{overflow-x:auto;}
+.tbl{width:100%; border-collapse:collapse; font-size:14.5px;}
+.tbl th{text-align:left; padding:9px 10px; font-size:12.5px; text-transform:uppercase; letter-spacing:.05em; color:var(--text-muted); border-bottom:1px solid var(--border); white-space:nowrap; font-weight:600;}
+.tbl td{padding:11px 10px; border-bottom:1px solid var(--border); color:var(--text); white-space:nowrap;}
+.tbl tbody tr:last-child td{border-bottom:none;}
+.tbl .num{text-align:right;}
 
 /* ===== Instrument search ===== */
-.search-box{position:relative; margin:8px 0 16px;}
-.search-input{width:100%; padding:15px 18px; font-size:16px; border-radius:var(--radius); border:1px solid var(--border); background:var(--surface); color:var(--text); outline:none;}
+.search-box{position:relative; margin:8px 0 0;}
+.search-ic{position:absolute; left:16px; top:50%; transform:translateY(-50%); width:20px; height:20px; color:var(--text-faint); pointer-events:none;}
+.search-input{width:100%; padding:16px 50px 16px 48px; font-family:inherit; font-size:16px; border-radius:var(--radius); border:1px solid var(--border); background:var(--surface); color:var(--text); outline:none; transition:border-color .15s, box-shadow .15s;}
 .search-input::placeholder{color:var(--text-faint);}
-.search-input:focus{border-color:var(--accent);}
-.ac-dropdown{position:absolute; top:calc(100% + 6px); left:0; right:0; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); max-height:320px; overflow-y:auto; z-index:20; box-shadow:var(--float);}
-.ac-item{display:flex; justify-content:space-between; align-items:center; gap:12px; padding:11px 18px; cursor:pointer; font-size:15px;}
+.search-input:focus{border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-bg);}
+.search-clear{position:absolute; right:10px; top:50%; transform:translateY(-50%); width:32px; height:32px; border:none; border-radius:8px; background:transparent; color:var(--text-muted); cursor:pointer; display:flex; align-items:center; justify-content:center;}
+.search-clear:hover{background:var(--surface-2); color:var(--text);}
+.search-clear[hidden]{display:none;}
+.search-clear svg{width:16px; height:16px;}
+.ac-dropdown{position:absolute; top:calc(100% + 6px); left:0; right:0; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); max-height:380px; overflow-y:auto; z-index:20; box-shadow:var(--float); padding:6px 0;}
+.ac-group{padding:10px 18px 4px; font-size:12.5px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--text-faint);}
+.ac-item{display:flex; justify-content:space-between; align-items:center; gap:12px; padding:10px 18px; cursor:pointer; font-size:15px;}
 .ac-item:hover, .ac-item.hi{background:var(--accent-bg);}
-.ac-item .ac-sub{color:var(--text-faint); font-size:13px;}
-.ac-empty{padding:14px 18px; color:var(--text-faint); font-size:14px;}
+.ac-main{font-weight:600; color:var(--text);}
+.ac-main mark{background:transparent; color:var(--accent-2); font-weight:800;}
+.ac-right{display:flex; align-items:center; gap:10px; min-width:0;}
+.ac-sub{color:var(--text-faint); font-size:13.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.ac-kind{font-size:12.5px; font-weight:700; padding:2px 9px; border-radius:999px; background:var(--blue-bg); color:var(--blue);}
+.ac-foot{padding:10px 18px 6px; margin-top:6px; border-top:1px solid var(--border); font-size:13px; color:var(--text-faint);}
+.ac-empty{padding:24px 18px; text-align:center; color:var(--text-muted); font-size:14.5px;}
+.ac-empty b{display:block; color:var(--text); font-size:15.5px; margin-bottom:4px;}
+.sel-bar{display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px 16px; margin:12px 2px 20px; font-size:14px; color:var(--text-muted);}
+.sel-info{display:flex; align-items:center; flex-wrap:wrap; gap:8px 10px;}
+.sel-info b{color:var(--text); font-size:15px;}
+.sel-hint{display:flex; align-items:center; gap:6px; font-size:13px; color:var(--text-faint);}
+.kbd{display:inline-block; min-width:22px; padding:1px 6px; text-align:center; border:1px solid var(--border); border-bottom-width:2px; border-radius:6px; background:var(--surface); font-size:12.5px; color:var(--text-muted);}
 
-/* ===== Instrument overview ===== */
-.overview{display:grid; grid-template-columns:1.2fr 1fr 1fr; gap:24px; align-items:center;}
-.ov-name{display:flex; align-items:center; flex-wrap:wrap; gap:12px;}
-.ov-name h2{margin:0; font-size:26px; line-height:1.2; font-weight:800; letter-spacing:-.01em;}
-.ov-sub{font-size:14px; color:var(--text-muted); margin-top:4px;}
-.ov-price .sp-val{font-size:36px; line-height:1.1; font-weight:800; color:var(--text);}
-.summary-change{display:flex; align-items:center; gap:6px; font-size:16px; font-weight:700; margin-top:6px;}
-.summary-change.pos{color:var(--green);} .summary-change.neg{color:var(--red);} .summary-change.flat{color:var(--text-muted);}
-.tri{display:inline-block; font-size:12.5px; line-height:1;}
-.ov-side{display:flex; flex-direction:column; align-items:flex-end; gap:8px; text-align:right;}
-.summary-verdict{display:flex; align-items:center; gap:10px;}
-.verdict-badge{font-size:14px; font-weight:800; padding:6px 16px; border-radius:999px;}
+/* ===== Instrument overview + KPI cards ===== */
+.inst-head{display:flex; justify-content:space-between; align-items:flex-end; flex-wrap:wrap; gap:6px 16px; margin-bottom:2px;}
+.inst-title{display:flex; align-items:center; flex-wrap:wrap; gap:10px 12px;}
+.inst-title h2{margin:0; font-size:28px; line-height:1.2; font-weight:800; letter-spacing:-.015em;}
+.sector-chip{font-size:14px; color:var(--text-muted);}
+.inst-sub{font-size:14px; color:var(--text-muted);}
+.kpi-grid{display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:16px;}
+.kpi{padding:18px 20px;}
+.kpi .lbl{margin-bottom:8px;}
+.kpi-val{font-size:28px; font-weight:800; line-height:1.15; letter-spacing:-.01em; color:var(--text);}
+.kpi-val.pos{color:var(--green);} .kpi-val.neg{color:var(--red);}
+.kpi-sub{font-size:14px; color:var(--text-muted); margin-top:6px;}
+.tri{display:inline-block; font-size:14px; line-height:1; margin-right:2px;}
+.verdict-badge{display:inline-block; font-size:14px; font-weight:800; padding:6px 16px; border-radius:999px;}
 .verdict-badge.tone-pos{background:var(--green-bg); color:var(--green);}
 .verdict-badge.tone-neg{background:var(--red-bg); color:var(--red);}
-.verdict-badge.tone-neutral{background:var(--surface-2); color:var(--text-muted); border:1px solid var(--border);}
-.verdict-why{position:relative; text-align:left;}
+.verdict-badge.tone-neutral{background:var(--blue-bg); color:var(--blue);}
+.kpi-dir .dir-row{display:flex; align-items:center; gap:12px; flex-wrap:wrap; min-height:32px;}
+.verdict-why{position:relative;}
 .verdict-why summary{list-style:none; cursor:pointer; font-size:13px; color:var(--text-faint); user-select:none;}
 .verdict-why summary::-webkit-details-marker{display:none;}
 .verdict-why summary::after{content:'why?'; text-decoration:underline dotted;}
 .verdict-why[open] summary::after{content:'hide';}
-.verdict-why-body{position:absolute; right:0; top:calc(100% + 8px); z-index:15; background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:12px 14px; box-shadow:var(--float); width:260px; font-size:13.5px; color:var(--text-muted);}
+.verdict-why-body{position:absolute; right:0; top:calc(100% + 8px); z-index:15; background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:12px 14px; box-shadow:var(--float); width:270px; font-size:13.5px; color:var(--text-muted);}
 .verdict-why-body ul{margin:0; padding-left:18px;}
-.summary-periods{display:flex; gap:16px; font-size:14px; color:var(--text-muted);}
-.summary-periods b{color:var(--text); font-weight:700;}
 
-/* ===== Indicator cards (four, equal size) ===== */
-.ind-grid{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px;}
-.ind-card{display:flex; flex-direction:column; min-height:220px; padding:20px;}
-.ind-card h5{margin:0 0 14px; font-size:13px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; color:var(--text-muted);}
-.tech-row{display:flex; justify-content:space-between; align-items:center; gap:10px; padding:7px 0; font-size:15px;}
-.tech-row span:first-child{color:var(--text-muted);}
-.tech-row b{font-size:16px; color:var(--text);}
-.rsi-gauge-wrap{display:flex; flex-direction:column; align-items:center; gap:2px; margin-bottom:10px;}
-.rsi-gauge-num{font-size:28px; line-height:1.1; font-weight:800; color:var(--text);}
+/* ===== Charts ===== */
+.chart-head{display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:6px 16px; margin-bottom:8px;}
+.chart-head .sec-title{margin:0;}
+.chart-box{width:100%;}
+
+/* ===== Technical momentum state ===== */
+.mm-top{display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:18px 32px; margin-bottom:18px;}
+.mm-state{font-size:26px; font-weight:800; letter-spacing:-.01em; margin:6px 0 6px; line-height:1.2;}
+.mm-state.tone-pos{color:var(--green);} .mm-state.tone-neg{color:var(--red);} .mm-state.tone-neutral{color:var(--blue);} .mm-state.tone-off{color:var(--text-faint);}
+.mm-desc{margin:0; font-size:15px; color:var(--text-muted); max-width:62ch;}
+.mm-inputs{min-width:260px; flex:0 1 320px;}
+.mm-scale{display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px;}
+.mm-seg{border:1px solid var(--border); border-top:3px solid var(--border); border-radius:10px; padding:10px 8px; font-size:13.5px; line-height:1.3; color:var(--text-faint); text-align:center; display:flex; align-items:center; justify-content:center; min-height:52px;}
+.mm-seg.on{font-weight:800;}
+.mm-seg.on.tone-pos{border-color:var(--green); background:var(--green-bg); color:var(--green);}
+.mm-seg.on.tone-neg{border-color:var(--red); background:var(--red-bg); color:var(--red);}
+.mm-seg.on.tone-neutral{border-color:var(--blue); background:var(--blue-bg); color:var(--blue);}
+
+/* ===== RSI / MACD analysis panels ===== */
+.an-card{display:grid; grid-template-columns:320px minmax(0,1fr); gap:24px; align-items:start;}
+.an-side{display:flex; flex-direction:column; gap:16px; min-width:0;}
+.an-side .sec-title{margin:0;}
+.an-main{min-width:0;}
+.rsi-gauge-wrap{display:flex; flex-direction:column; align-items:center; gap:0;}
+.rsi-gauge-num{font-size:30px; line-height:1.1; font-weight:800; color:var(--text);}
+.scale{display:flex; flex-direction:column; gap:4px;}
+.scale-row{display:flex; align-items:center; gap:10px; padding:7px 10px; border-radius:8px; font-size:14px; color:var(--text-muted); border:1px solid transparent;}
+.scale-row .dot{width:9px; height:9px; border-radius:50%; background:var(--border); flex:none;}
+.scale-row .rng{margin-left:auto; font-size:13px; color:var(--text-faint);}
+.scale-row.on{color:var(--text); font-weight:700; background:var(--surface-2); border-color:var(--border);}
+.scale-row.on.tone-pos .dot{background:var(--green);}
+.scale-row.on.tone-neg .dot{background:var(--red);}
+.scale-row.on.tone-neutral .dot{background:var(--blue);}
+.mini-stats{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px;}
+.mini-stat{background:var(--surface-2); border:1px solid var(--border); border-radius:10px; padding:10px 12px;}
+.mini-stat .lbl{font-size:12.5px; letter-spacing:.04em; margin-bottom:4px;}
+.mini-stat .v{font-size:19px; font-weight:800; color:var(--text);}
+.cross-desc{margin:4px 0 0; font-size:14px; color:var(--text-muted); line-height:1.5;}
 
 /* ===== Moving averages & volume ===== */
-.ma-grid{display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px;}
+.ma-grid{display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px;}
 .ma-stat{background:var(--surface-2); border:1px solid var(--border); border-radius:10px; padding:14px 16px;}
 .ma-stat .ma-label{font-size:12.5px; text-transform:uppercase; letter-spacing:.05em; color:var(--text-muted); margin-bottom:6px; font-weight:600;}
 .ma-stat .ma-val{font-size:20px; font-weight:800; color:var(--text);}
@@ -1895,72 +1965,60 @@ main.container{padding-top:16px; padding-bottom:56px;}
 .range-bar-wrap{margin-top:12px;}
 .range-bar{position:relative; height:6px; border-radius:4px; background:var(--border);}
 .range-bar-marker{position:absolute; top:-5px; width:3px; height:16px; background:var(--accent); border-radius:2px; transform:translateX(-1px);}
-.range-bar-labels{display:flex; justify-content:space-between; gap:8px; font-size:12.5px; color:var(--text-muted); margin-top:8px;}
+.range-bar-labels{display:flex; justify-content:space-between; gap:8px; font-size:13px; color:var(--text-muted); margin-top:8px;}
 
 /* ===== Support & resistance / Fibonacci ===== */
-.dual{display:flex; flex-direction:column; gap:16px;}
-.sr-section{background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:22px;}
-.sr-section h4{margin:0 0 14px; font-size:17px; font-weight:700; color:var(--text);}
-.sr-summary{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-bottom:16px;}
-.sr-stat{background:var(--surface-2); border:1px solid var(--border); border-radius:10px; padding:12px 14px;}
-.sr-stat .sr-stat-label{font-size:12.5px; text-transform:uppercase; letter-spacing:.05em; color:var(--text-muted); margin-bottom:4px; font-weight:600;}
-.sr-stat .sr-stat-val{font-size:18px; font-weight:800; color:var(--text);}
-.sr-cols{display:grid; grid-template-columns:1fr 1fr; gap:16px;}
-.sr-col h6{margin:0 0 8px; font-size:13px; font-weight:700; text-transform:uppercase; letter-spacing:.06em;}
-.sr-col.support h6{color:var(--green);}
-.sr-col.resistance h6{color:var(--red);}
-.sr-zone{border:1px solid var(--border); border-radius:10px; padding:10px 14px; margin-bottom:8px; font-size:14px;}
-.sr-col.support .sr-zone{border-left:3px solid var(--green); background:var(--green-bg);}
-.sr-col.resistance .sr-zone{border-left:3px solid var(--red); background:var(--red-bg);}
-.sr-zone-range{font-weight:700; font-size:16px; color:var(--text);}
-.sr-zone-meta{display:flex; justify-content:space-between; gap:8px; color:var(--text-muted); font-size:13.5px; margin-top:3px;}
-.sr-zone-score{font-weight:700;}
-.sr-empty{color:var(--text-faint); font-size:14px; padding:4px 0;}
-.sr-flags{display:flex; gap:8px; flex-wrap:wrap; margin-top:14px;}
-.fib-table-wrap{overflow-x:auto;}
-.fib-table{width:100%; border-collapse:collapse; font-size:14.5px;}
-.fib-table th{text-align:left; padding:9px 10px; font-size:12.5px; text-transform:uppercase; letter-spacing:.05em; color:var(--text-muted); border-bottom:1px solid var(--border); white-space:nowrap; font-weight:600;}
-.fib-table td{padding:10px; border-bottom:1px solid var(--border); color:var(--text); white-space:nowrap;}
-.fib-table tbody tr:last-child td{border-bottom:none;}
-
-/* ===== Charts ===== */
-.chart-head{display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:6px 16px; margin-bottom:8px;}
-.chart-head .sec-title{margin:0;}
-.chart-sub{font-size:13px; color:var(--text-faint);}
-.chart-box{width:100%;}
+.lv-stats{display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; margin-bottom:18px;}
+.lv-stat{background:var(--surface-2); border:1px solid var(--border); border-radius:10px; padding:12px 14px;}
+.lv-stat .lbl{font-size:12.5px; letter-spacing:.04em; margin-bottom:4px;}
+.lv-stat .v{font-size:18px; font-weight:800; color:var(--text);}
+.lv-stat .s{font-size:13.5px; color:var(--text-muted); margin-top:2px;}
+.sr-cols{display:grid; grid-template-columns:minmax(0,1fr); gap:24px;}
+.sr-col h5{margin:0 0 6px; font-size:13px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; display:flex; align-items:center; gap:8px;}
+.sr-col h5::before{content:''; width:10px; height:10px; border-radius:3px; background:currentColor;}
+.sr-col.support h5{color:var(--green);}
+.sr-col.resistance h5{color:var(--red);}
+.sr-empty{color:var(--text-faint); font-size:14px; padding:10px 0;}
+.str{display:flex; align-items:center; justify-content:flex-end; gap:8px;}
+.str-bar{width:54px; height:6px; border-radius:3px; background:var(--border); overflow:hidden;}
+.str-bar i{display:block; height:100%; border-radius:3px;}
+.support .str-bar i{background:var(--green);} .resistance .str-bar i{background:var(--red);}
+.str b{min-width:34px; text-align:right;}
+.nearest-tag{display:inline-block; margin-left:8px; font-size:12.5px; font-weight:700; padding:1px 8px; border-radius:999px; background:var(--blue-bg); color:var(--blue);}
+.sr-flags{display:flex; gap:8px; flex-wrap:wrap; margin-top:16px;}
 .empty-state{padding:48px 20px; text-align:center; color:var(--text-faint); font-size:15px;}
 
 /* ===== Tabs: all sections visible on desktop, tabbed on phones ===== */
 .tab-panel{display:flex; flex-direction:column; gap:16px;}
 .tab-panel:empty{display:none;}
 .tab-nav{display:none; gap:6px; overflow-x:auto; border-bottom:1px solid var(--border);}
-.tab-nav button{white-space:nowrap; border:none; background:transparent; color:var(--text-muted); font-size:15px; font-weight:700; padding:10px 14px; cursor:pointer; border-bottom:2px solid transparent;}
-.tab-nav button.active{color:var(--accent); border-bottom-color:var(--accent);}
+.tab-nav button{white-space:nowrap; border:none; background:transparent; color:var(--text-muted); font-family:inherit; font-size:15px; font-weight:700; padding:10px 14px; cursor:pointer; border-bottom:2px solid transparent;}
+.tab-nav button.active{color:var(--accent-2); border-bottom-color:var(--accent);}
 
-@media(min-width:1181px){
-  .dual{display:grid; grid-template-columns:1fr 1fr; align-items:start;}
-}
-@media(min-width:641px) and (max-width:1180px){
-  .sr-summary{grid-template-columns:repeat(4,minmax(0,1fr));}
-}
 @media(max-width:1180px){
-  .ind-grid{grid-template-columns:repeat(2,minmax(0,1fr));}
-  .overview{grid-template-columns:1fr 1fr;}
-  .ov-side{grid-column:1 / -1; flex-direction:row; flex-wrap:wrap; justify-content:space-between; align-items:center; text-align:left;}
+  .kpi-grid{grid-template-columns:repeat(3,minmax(0,1fr));}
+  .kpi-dir{grid-column:span 2;}
+  .an-card{grid-template-columns:minmax(0,1fr);}
+}
+@media(max-width:820px){
+  .mm-scale{grid-template-columns:minmax(0,1fr);}
+  .mm-seg{min-height:0; justify-content:flex-start; text-align:left; padding:10px 14px;}
 }
 @media(max-width:640px){
   h1.report-title{font-size:26px;}
-  .tab-nav{display:flex;}
+  .inst-title h2{font-size:24px;}
+  .kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px;}
+  .kpi{padding:16px;}
+  .kpi-val{font-size:24px;}
+  .tab-nav{display:flex; gap:2px;}
+  .tab-nav button{padding:10px 11px; font-size:14.5px;}
   .tab-panel{display:none;}
   .tab-panel.active{display:flex;}
-  .dual{display:contents;}
-  .ind-grid{grid-template-columns:minmax(0,1fr);}
-  .ind-card{min-height:0;}
-  .overview{grid-template-columns:1fr; gap:16px;}
-  .ov-price .sp-val{font-size:32px;}
-  .sr-cols{grid-template-columns:1fr;}
-  .card, .sr-section{padding:18px;}
+  .card{padding:18px;}
+  .sel-hint{display:none;}
+  .mini-stats{grid-template-columns:repeat(3,minmax(0,1fr));}
   .verdict-why-body{right:auto; left:0;}
+  .kpi-dir{grid-column:1 / -1;}
 }
 @media print{
   .no-print{display:none!important;}
@@ -1982,20 +2040,20 @@ main.container{padding-top:16px; padding-bottom:56px;}
   </div>
   <div class="sb-group">
     <div class="sb-group-label">Main Dashboard</div>
-    <a class="sb-link" href="index.html">Market Summary</a>
-    <a class="sb-link" href="broker.html">Broker Analysis</a>
-    <a class="sb-link active" href="tech_signal.html" aria-current="page">Technical Analysis</a>
+    <a class="sb-link" href="index.html"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span>Market Summary</span></a>
+    <a class="sb-link" href="broker.html"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h12M15 3l4 4-4 4M17 17H5M9 13l-4 4 4 4"/></svg><span>Broker Analysis</span></a>
+    <a class="sb-link active" href="tech_signal.html" aria-current="page"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-9"/><path d="M15 6h6v6"/></svg><span>Technical Analysis</span></a>
   </div>
   <div class="sb-group">
     <div class="sb-group-label">Technical Analysis</div>
-    <a class="sb-link" href="#lookup">Instrument Lookup</a>
+    <a class="sb-link" href="#lookup"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg><span>Instrument Lookup</span></a>
   </div>
 </aside>
 <div id="sbOverlay" class="no-print"></div>
 
 <div class="content">
   <div id="mobilebar" class="no-print">
-    <button class="icon-btn" id="menuToggle" title="Menu" aria-label="Open navigation">&#9776;</button>
+    <button class="icon-btn" id="menuToggle" title="Menu" aria-label="Open navigation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
     <span class="mb-brand">NEPSE MARKET INTELLIGENCE</span>
   </div>
 
@@ -2006,7 +2064,10 @@ main.container{padding-top:16px; padding-bottom:56px;}
         <div class="report-sub" id="metaLine"></div>
       </div>
       <div class="navtools no-print">
-        <button class="icon-btn" id="themeToggle" title="Toggle theme" aria-label="Toggle theme">&#9789;</button>
+        <button class="icon-btn" id="themeToggle" title="Toggle theme" aria-label="Toggle theme">
+          <svg class="ic-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+          <svg class="ic-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        </button>
       </div>
     </div>
   </header>
@@ -2017,9 +2078,12 @@ main.container{padding-top:16px; padding-bottom:56px;}
 
       <section id="lookup">
         <div class="search-box">
-          <input type="text" id="searchInput" class="search-input" placeholder="Search stock or sector (blank = NEPSE)&hellip;" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="acDropdown">
+          <svg class="search-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+          <input type="text" id="searchInput" class="search-input" placeholder="Search stock or sector&hellip;" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="acDropdown" aria-autocomplete="list">
+          <button type="button" id="searchClear" class="search-clear" aria-label="Clear search" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
           <div class="ac-dropdown" id="acDropdown" role="listbox" hidden></div>
         </div>
+        <div class="sel-bar" id="selBar"></div>
       </section>
 
       <div id="panelRoot"></div>
@@ -2037,20 +2101,33 @@ __REPORT_JS__
 
 REPORT_JS = r"""
 const DATA = JSON.parse(document.getElementById('report-data').textContent);
+/* Minimum-history thresholds are injected from the Python config (MIN_HISTORY_FOR) at build time. */
+const MIN_HISTORY = {rsi14: __MIN_HISTORY_RSI__, macd: __MIN_HISTORY_MACD__};
+const NA = '<span class="na">N/A</span>';
+const FONT = "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
 
 function fmtNum(v, d){ d = (d===undefined)?2:d; return (v===null||v===undefined||isNaN(v)) ? '\u2014' : Number(v).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d}); }
 function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function isNum(v){ return v!==null && v!==undefined && !isNaN(v); }
+function fmtDate(iso){
+  if(!iso) return '\u2014';
+  const p = String(iso).split('-');
+  if(p.length!==3) return escapeHtml(iso);
+  const mon = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][parseInt(p[1],10)-1];
+  return p[2] + ' ' + (mon||p[1]) + ' ' + p[0];
+}
+function lsGet(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
+function lsSet(k,v){ try{ localStorage.setItem(k,v); }catch(e){} }
 
-/* ---------------- theme (same pattern/localStorage key as the main report) ---------------- */
+/* ---------------- theme (shared localStorage key across all three pages) ---------------- */
 function currentTheme(){ return document.documentElement.getAttribute('data-theme') || 'dark'; }
 function initTheme(){
-  const saved = localStorage.getItem('nepse-theme');
-  document.documentElement.setAttribute('data-theme', saved || 'dark');
+  document.documentElement.setAttribute('data-theme', lsGet('nepse-theme') || 'dark');
   document.getElementById('themeToggle').addEventListener('click', ()=>{
     const cur = currentTheme()==='dark' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', cur);
-    localStorage.setItem('nepse-theme', cur);
-    renderPanel(currentKey); // redraw charts with the new theme's colors
+    lsSet('nepse-theme', cur);
+    drawCharts(currentInst()); // redraw charts with the new theme's colors
   });
 }
 
@@ -2066,50 +2143,55 @@ function initNav(){
   document.addEventListener('keydown', e=>{ if(e.key==='Escape') close(); });
 }
 
-/* ---------------- theme-aware chart colors (matches the CSS vars above) ---------------- */
+/* ---------------- chart system (one layout/axis/tooltip definition for all three charts) ---------------- */
 function themeColors(){
   const dark = currentTheme() === 'dark';
   return dark
-    ? {bg:'#101C32', grid:'#1E2D48', muted:'#A3B1C6', text:'#F1F5FB', accent:'#6EA8E8', green:'#2DD4A8', red:'#F4635F'}
-    : {bg:'#FFFFFF', grid:'#DDE3EC', muted:'#566480', text:'#0F2340', accent:'#2C5580', green:'#12896F', red:'#C93C37'};
+    ? {bg:'#111A2B', grid:'#22304A', muted:'#9BA9BF', text:'#E7ECF3', accent:'#5B9BD5', green:'#3DDC84', red:'#FF6B6B'}
+    : {bg:'#FFFFFF', grid:'#E2E8F0', muted:'#667085', text:'#16324F', accent:'#2C5580', green:'#198754', red:'#C0392B'};
 }
 const PLOTLY_CONFIG = {responsive:true, displaylogo:false, displayModeBar:false, scrollZoom:false, doubleClick:false, showAxisDragHandles:false, showAxisRangeEntryBoxes:false};
-/* Mobile breakpoint matches the .tech-col / .close-block CSS rule
-   above (max-width:640px). Charts must show at least 25 date labels
-   on larger screens and at least 10 on mobile -- nticks is Plotly's
-   target tick count, so we floor it at these minimums and only ever
-   let it grow with a wider viewport, never shrink below the floor. */
+/* Charts show at least 25 date labels on larger screens and at least 10 on
+   mobile; nticks only grows with a wider viewport, never below the floor. */
 function xNTicks(){
   const mobile = window.innerWidth <= 640;
   const floor = mobile ? 10 : 25;
   return Math.max(floor, Math.round(window.innerWidth / (mobile ? 40 : 55)));
 }
-function baseLayout(extra){
+function catAxis(t){
+  return {type:'category', gridcolor:t.grid, color:t.muted, tickangle:-45, automargin:true, nticks:xNTicks(), fixedrange:true,
+          tickfont:{size:12, family:FONT}, showline:false, zeroline:false,
+          showspikes:true, spikemode:'across', spikecolor:t.muted, spikethickness:1, spikedash:'dot'};
+}
+function valAxis(t, extra){
+  return Object.assign({gridcolor:t.grid, color:t.muted, zeroline:false, fixedrange:true, tickfont:{size:12, family:FONT}}, extra||{});
+}
+function baseLayout(extra, opts){
   const t = themeColors();
+  opts = opts || {};
   return Object.assign({
-    margin:{l:56,r:16,t:10,b:36},
-    paper_bgcolor:'transparent', plot_bgcolor:'transparent',
-    font:{color:t.muted, size:13}, showlegend:false,
-    dragmode:false,
-    xaxis:{gridcolor:t.grid, color:t.muted, zeroline:false, fixedrange:true},
-    yaxis:{gridcolor:t.grid, color:t.muted, zeroline:false, fixedrange:true},
-    hoverlabel:{bgcolor:t.bg, bordercolor:t.grid, font:{color:t.text}},
+    margin:{l:60, r:20, t:opts.legend?36:14, b:46},
+    paper_bgcolor:'rgba(0,0,0,0)', plot_bgcolor:'rgba(0,0,0,0)',
+    font:{family:FONT, color:t.muted, size:13}, showlegend:false,
+    dragmode:false, hovermode:'x unified',
+    hoverlabel:{bgcolor:t.bg, bordercolor:t.grid, font:{family:FONT, color:t.text, size:13}},
+    xaxis:catAxis(t),
+    yaxis:valAxis(t, opts.y),
   }, extra||{});
 }
 
 function drawPriceChart(divId, dates, close, sr){
   const t = themeColors();
   const trace = {
-    x:dates, y:close, mode:'lines', type:'scatter', fill:'tozeroy',
+    x:dates, y:close, mode:'lines', type:'scatter', name:'Close', fill:'tozeroy',
     line:{color:t.accent, width:2}, fillcolor:t.accent+'14',
-    hovertemplate:'%{x}<br>Close: %{y:,.2f}<extra></extra>', connectgaps:false,
+    hovertemplate:'Close: %{y:,.2f}<extra></extra>', connectgaps:false,
   };
-  const valid = close.filter(v=>v!==null && v!==undefined);
+  const valid = close.filter(isNum);
   let yMin = Math.min(...valid), yMax = Math.max(...valid);
 
-  // Overlay Support/Resistance zones as shaded horizontal bands, so
-  // the widened y-range still needs to account for zones that sit
-  // outside the plotted Close history's own min/max.
+  // Support/Resistance zones as shaded horizontal bands; the y-range
+  // widens to include zones outside the plotted Close history's own min/max.
   const shapes = [];
   const zoneBand = (z, color) => {
     yMin = Math.min(yMin, z.low); yMax = Math.max(yMax, z.high);
@@ -2122,13 +2204,16 @@ function drawPriceChart(divId, dates, close, sr){
     (sr.support||[]).forEach(z => zoneBand(z, t.green));
     (sr.resistance||[]).forEach(z => zoneBand(z, t.red));
   }
-
+  // Marker on the latest available close
+  const traces = [trace];
+  let li = close.length - 1;
+  while(li >= 0 && !isNum(close[li])) li--;
+  if(li >= 0){
+    traces.push({x:[dates[li]], y:[close[li]], mode:'markers', type:'scatter', hoverinfo:'skip', showlegend:false,
+                 marker:{color:t.accent, size:9, line:{color:t.bg, width:2}}});
+  }
   const pad = (yMax-yMin)*0.12 || yMax*0.02 || 1;
-  Plotly.newPlot(divId, [trace], baseLayout({
-    xaxis:{type:'category', gridcolor:t.grid, color:t.muted, tickangle:-45, automargin:true, nticks:xNTicks(), fixedrange:true},
-    yaxis:{gridcolor:t.grid, color:t.muted, range:[yMin-pad, yMax+pad], fixedrange:true},
-    shapes:shapes,
-  }), PLOTLY_CONFIG);
+  Plotly.newPlot(divId, traces, baseLayout({shapes:shapes}, {y:{range:[yMin-pad, yMax+pad]}}), PLOTLY_CONFIG);
 }
 
 function drawRsiChart(divId, dates, rsiValues){
@@ -2139,31 +2224,42 @@ function drawRsiChart(divId, dates, rsiValues){
   });
   const trace = {
     x:dates, y:rsiValues, mode:'lines', type:'scatter', name:'RSI(14)',
-    line:{color:t.accent, width:2}, hovertemplate:'%{x}<br>RSI(14): %{y:.1f}<extra></extra>', connectgaps:false,
+    line:{color:t.accent, width:2}, hovertemplate:'RSI (14): %{y:.1f}<extra></extra>', connectgaps:false,
   };
+  const band = (y0, y1, color) => ({type:'rect', xref:'paper', x0:0, x1:1, yref:'y', y0:y0, y1:y1, fillcolor:color+'1A', line:{width:0}, layer:'below'});
+  const tag = (y, text, color, anchor) => ({xref:'paper', x:0.995, xanchor:'right', yref:'y', y:y, yanchor:anchor, text:text, showarrow:false, font:{size:12, color:color, family:FONT}});
   Plotly.newPlot(divId, [refLine(70,t.red), refLine(50,t.muted,'dash'), refLine(30,t.green), trace], baseLayout({
-    xaxis:{type:'category', gridcolor:t.grid, color:t.muted, tickangle:-45, automargin:true, nticks:xNTicks(), fixedrange:true},
-    yaxis:{gridcolor:t.grid, color:t.muted, range:[0,100], fixedrange:true},
-  }), PLOTLY_CONFIG);
+    shapes:[band(70,100,t.red), band(0,30,t.green)],
+    annotations:[tag(70,'Overbought 70',t.red,'bottom'), tag(30,'Oversold 30',t.green,'top')],
+  }, {y:{range:[0,100], tickvals:[0,30,50,70,100]}}), PLOTLY_CONFIG);
 }
 
 function drawMacdChart(divId, dates, macdValues, signalValues, histValues){
   const t = themeColors();
   const histColors = histValues.map(v => (v===null||v===undefined) ? 'rgba(0,0,0,0)' : (v>=0 ? t.green : t.red));
-  const histTrace = {x:dates, y:histValues, type:'bar', name:'Histogram', marker:{color:histColors}, hovertemplate:'%{x}<br>Histogram: %{y:.2f}<extra></extra>'};
-  const macdTrace = {x:dates, y:macdValues, mode:'lines', type:'scatter', name:'MACD', line:{color:t.accent, width:2}, hovertemplate:'%{x}<br>MACD: %{y:.2f}<extra></extra>', connectgaps:false};
-  const signalTrace = {x:dates, y:signalValues, mode:'lines', type:'scatter', name:'Signal', line:{color:t.muted, width:1.6, dash:'dash'}, hovertemplate:'%{x}<br>Signal: %{y:.2f}<extra></extra>', connectgaps:false};
+  const histTrace = {x:dates, y:histValues, type:'bar', name:'Histogram', marker:{color:histColors}, hovertemplate:'Histogram: %{y:.2f}<extra></extra>'};
+  const macdTrace = {x:dates, y:macdValues, mode:'lines', type:'scatter', name:'MACD', line:{color:t.accent, width:2}, hovertemplate:'MACD: %{y:.2f}<extra></extra>', connectgaps:false};
+  const signalTrace = {x:dates, y:signalValues, mode:'lines', type:'scatter', name:'Signal', line:{color:t.muted, width:1.6, dash:'dash'}, hovertemplate:'Signal: %{y:.2f}<extra></extra>', connectgaps:false};
   const zeroLine = {x:[dates[0], dates[dates.length-1]], y:[0,0], mode:'lines', type:'scatter', line:{color:t.muted, width:1}, hoverinfo:'skip', showlegend:false};
   Plotly.newPlot(divId, [histTrace, zeroLine, macdTrace, signalTrace], baseLayout({
-    margin:{l:56,r:16,t:34,b:36},
-    xaxis:{type:'category', gridcolor:t.grid, color:t.muted, tickangle:-45, automargin:true, nticks:xNTicks(), fixedrange:true},
-    yaxis:{gridcolor:t.grid, color:t.muted, fixedrange:true},
-    showlegend:true, legend:{orientation:'h', y:1.2, font:{size:13,color:t.muted}},
+    showlegend:true, legend:{orientation:'h', x:0, y:1.14, font:{size:13, color:t.muted, family:FONT}},
     barmode:'relative',
-  }), PLOTLY_CONFIG);
+  }, {legend:true}), PLOTLY_CONFIG);
 }
 
-/* ---------------- the one unified technical panel ---------------- */
+/* Draw (or redraw) the three charts for an instrument. Charts whose
+   container is currently hidden (inactive mobile tab) are skipped -- they
+   are drawn when the tab is shown, so Plotly never measures a 0px width. */
+function currentInst(){ return DATA.instruments[currentKey]; }
+function drawCharts(inst){
+  if(!inst || !inst.dates || !inst.dates.length) return;
+  const vis = id => { const e = document.getElementById(id); return !!e && e.offsetWidth > 0; };
+  if(vis('priceChart')) drawPriceChart('priceChart', inst.dates, inst.close, inst.support_resistance);
+  if(vis('rsiChart')) drawRsiChart('rsiChart', inst.dates, inst.rsi_14);
+  if(vis('macdChart')) drawMacdChart('macdChart', inst.dates, inst.macd, inst.macd_signal, inst.macd_histogram);
+}
+
+/* ---------------- shared helpers ---------------- */
 function techBadgeTone(label){
   if(!label) return 'neutral';
   const l = label.toLowerCase();
@@ -2171,96 +2267,9 @@ function techBadgeTone(label){
   if(l.includes('bearish') || l.includes('negative') || l.includes('weak') || l.includes('oversold')) return 'neg';
   return 'neutral';
 }
-
-/* ---------------- Support & Resistance section ---------------- */
-function srZoneHtml(z, kind){
-  const color = kind==='support' ? 'var(--green)' : 'var(--red)';
-  return `
-    <div class="sr-zone">
-      <div class="sr-zone-range">${fmtNum(z.low)} &ndash; ${fmtNum(z.high)}</div>
-      <div class="sr-zone-meta">
-        <span>${z.touches} touch${z.touches===1?'':'es'} &middot; ${fmtNum(z.distance_pct,2)}% away</span>
-        <span class="sr-zone-score" style="color:${color};">${fmtNum(z.strength_score,1)}</span>
-      </div>
-    </div>`;
-}
-
-function srSectionHtml(sr){
-  if(!sr) return '';
-  if(sr.current_price===null || sr.current_price===undefined){
-    return `<div class="sr-section"><h4>Support &amp; Resistance</h4><div class="sr-empty">Not enough historical data yet to detect support/resistance zones.</div></div>`;
-  }
-  const supportHtml = (sr.support && sr.support.length)
-    ? sr.support.map(z => srZoneHtml(z,'support')).join('')
-    : '<div class="sr-empty">No support zone detected.</div>';
-  const resistanceHtml = (sr.resistance && sr.resistance.length)
-    ? sr.resistance.map(z => srZoneHtml(z,'resistance')).join('')
-    : '<div class="sr-empty">No resistance zone detected.</div>';
-
-  const flags = [];
-  if(sr.potential_resistance_breakout) flags.push('<span class="tech-badge tone-pos">Potential Resistance Breakout</span>');
-  if(sr.potential_support_breakdown) flags.push('<span class="tech-badge tone-neg">Potential Support Breakdown</span>');
-  if(sr.ohlc_available === false) flags.push('<span class="tech-badge tone-neutral">Approximate &mdash; no intraday High/Low data</span>');
-
-  return `
-    <div class="sr-section">
-      <h4>Support &amp; Resistance</h4>
-      <div class="sr-summary">
-        <div class="sr-stat"><div class="sr-stat-label">Nearest Support</div><div class="sr-stat-val">${sr.nearest_support!==null&&sr.nearest_support!==undefined?fmtNum(sr.nearest_support):'\u2014'}</div></div>
-        <div class="sr-stat"><div class="sr-stat-label">Nearest Resistance</div><div class="sr-stat-val">${sr.nearest_resistance!==null&&sr.nearest_resistance!==undefined?fmtNum(sr.nearest_resistance):'\u2014'}</div></div>
-        <div class="sr-stat"><div class="sr-stat-label">Distance to Support</div><div class="sr-stat-val">${sr.distance_to_support_pct!==null&&sr.distance_to_support_pct!==undefined?fmtNum(sr.distance_to_support_pct,2)+'%':'\u2014'}</div></div>
-        <div class="sr-stat"><div class="sr-stat-label">Distance to Resistance</div><div class="sr-stat-val">${sr.distance_to_resistance_pct!==null&&sr.distance_to_resistance_pct!==undefined?fmtNum(sr.distance_to_resistance_pct,2)+'%':'\u2014'}</div></div>
-      </div>
-      <div class="sr-cols">
-        <div class="sr-col support"><h6>Support Zones</h6>${supportHtml}</div>
-        <div class="sr-col resistance"><h6>Resistance Zones</h6>${resistanceHtml}</div>
-      </div>
-      ${flags.length ? `<div class="sr-flags">${flags.join('')}</div>` : ''}
-    </div>`;
-}
-
-/* ---------------- Fibonacci Retracement section ---------------- */
-function fibLevelRowHtml(lv){
-  const na = '<span class="na">N/A</span>';
-  const relTone = lv.relation==='Above' ? 'pos' : (lv.relation==='Below' ? 'neg' : 'neutral');
-  const confTone = lv.confluence==='Support' ? 'pos' : (lv.confluence==='Resistance' ? 'neg' : 'neutral');
-  return `
-    <tr>
-      <td><b>${escapeHtml(lv.level)}</b></td>
-      <td>${lv.price!==null&&lv.price!==undefined?fmtNum(lv.price):na}</td>
-      <td>${lv.distance_pct!==null&&lv.distance_pct!==undefined?fmtNum(lv.distance_pct,2)+'%':na}</td>
-      <td>${lv.relation?`<span class="tech-badge tone-${relTone}">${escapeHtml(lv.relation)}</span>`:na}</td>
-      <td>${(lv.confluence && lv.confluence!=='No')?`<span class="tech-badge tone-${confTone}">${escapeHtml(lv.confluence)}</span>`:'<span class="na">No</span>'}</td>
-    </tr>`;
-}
-
-function fibSectionHtml(fib){
-  if(!fib) return '';
-  if(fib.current_price===null || fib.current_price===undefined || !fib.levels || !fib.levels.length){
-    return `<div class="sr-section fib-section"><h4>Fibonacci Retracement</h4><div class="sr-empty">Not enough confirmed swing structure yet to compute Fibonacci levels.</div></div>`;
-  }
-  const coreLevels = fib.levels.filter(lv => lv.level!=='0.0%' && lv.level!=='100.0%');
-  const rows = coreLevels.map(fibLevelRowHtml).join('');
-  const ohlcFlag = fib.ohlc_available===false
-    ? `<div class="sr-flags"><span class="tech-badge tone-neutral">Approximate &mdash; no intraday High/Low data</span></div>` : '';
-  return `
-    <div class="sr-section fib-section">
-      <h4>Fibonacci Retracement</h4>
-      <div class="sr-summary">
-        <div class="sr-stat"><div class="sr-stat-label">Swing Low</div><div class="sr-stat-val">${fmtNum(fib.swing_low)}</div></div>
-        <div class="sr-stat"><div class="sr-stat-label">Swing High</div><div class="sr-stat-val">${fmtNum(fib.swing_high)}</div></div>
-        <div class="sr-stat"><div class="sr-stat-label">Current Price</div><div class="sr-stat-val">${fmtNum(fib.current_price)}</div></div>
-        <div class="sr-stat"><div class="sr-stat-label">Trend</div><div class="sr-stat-val">${escapeHtml(fib.trend||'\u2014')}</div></div>
-      </div>
-      <div class="fib-table-wrap">
-        <table class="fib-table">
-          <thead><tr><th>Level</th><th>Price</th><th>Distance</th><th>Relation</th><th>S/R Confluence</th></tr></thead>
-          <tbody>${rows}</tbody>
-        </table>
-      </div>
-      ${ohlcFlag}
-    </div>`;
-}
+function badge(label){ return label ? `<span class="tech-badge tone-${techBadgeTone(label)}">${escapeHtml(label)}</span>` : NA; }
+function kindLabel(kind){ return kind==='index' ? 'Index' : (kind==='sector' ? 'Sector' : 'Stock'); }
+function signedPct(v, d){ return isNum(v) ? (v>=0?'+':'') + fmtNum(v, d===undefined?2:d) + '%' : null; }
 
 /* ---------------- RSI gauge (SVG arc, colored zones) ---------------- */
 function rsiGaugeSvg(rsi){
@@ -2274,42 +2283,48 @@ function rsiGaugeSvg(rsi){
   const angleFor = (v) => 180 - (Math.max(0,Math.min(100,v))/100)*180;
   const segments = [
     {a0:180, a1:126, color:'var(--green)'},   // 0-30 oversold
-    {a0:126, a1:54,  color:'var(--neutral)'}, // 30-70 neutral
+    {a0:126, a1:54,  color:'var(--blue)'},    // 30-70 neutral
     {a0:54,  a1:0,   color:'var(--red)'},     // 70-100 overbought
   ];
   const arcs = segments.map(s => `<path d="${arcPath(s.a0,s.a1)}" stroke="${s.color}" stroke-width="9" fill="none" stroke-linecap="round" opacity="0.9"/>`).join('');
   let needle = '';
-  const numText = (rsi===null||rsi===undefined) ? '\u2014' : fmtNum(rsi,1);
-  if(rsi!==null && rsi!==undefined && !isNaN(rsi)){
+  const numText = isNum(rsi) ? fmtNum(rsi,1) : '\u2014';
+  if(isNum(rsi)){
     const p = toXY(angleFor(rsi));
     needle = `<line x1="${cx}" y1="${cy}" x2="${p.x.toFixed(2)}" y2="${p.y.toFixed(2)}" stroke="var(--text)" stroke-width="2.5" stroke-linecap="round"/><circle cx="${cx}" cy="${cy}" r="3.5" fill="var(--text)"/>`;
   }
-  return `<svg viewBox="0 0 120 68" width="176" height="100" class="rsi-gauge">${arcs}${needle}</svg>
+  return `<svg viewBox="0 0 120 68" width="176" height="100" class="rsi-gauge" role="img" aria-label="RSI ${numText}">${arcs}${needle}</svg>
     <div class="rsi-gauge-num">${numText}</div>`;
 }
 
-function zoneDotColor(rsi){
-  if(rsi===null||rsi===undefined||isNaN(rsi)) return 'var(--text-faint)';
-  if(rsi>=70) return 'var(--red)';
-  if(rsi<=30) return 'var(--green)';
-  return 'var(--accent)';
+/* ---------------- Price range bar (period low -- marker -- period high) ---------------- */
+function rangeBarHtml(L){
+  if(!isNum(L.period_high) || !isNum(L.period_low)) return NA;
+  const lo = L.period_low, hi = L.period_high, cur = L.close;
+  const pct = (hi>lo) ? Math.max(0, Math.min(100, ((cur-lo)/(hi-lo))*100)) : 50;
+  return `
+    <div class="range-bar-wrap">
+      <div class="range-bar"><div class="range-bar-marker" style="left:${pct.toFixed(1)}%;"></div></div>
+      <div class="range-bar-labels">
+        <span>${fmtNum(lo)} ${isNum(L.pct_from_low)?`(${L.pct_from_low>=0?'+':''}${fmtNum(L.pct_from_low,1)}%)`:''}</span>
+        <span>${fmtNum(hi)} ${isNum(L.pct_from_high)?`(${L.pct_from_high>=0?'+':''}${fmtNum(L.pct_from_high,1)}%)`:''}</span>
+      </div>
+    </div>`;
 }
 
-/* ---------------- Instrument overview ---------------- */
+/* ---------------- Instrument overview + KPI cards ---------------- */
+function kpiHtml(label, valHtml, subHtml, extraCls){
+  return `<div class="card kpi ${extraCls||''}"><div class="lbl">${label}</div>${valHtml}${subHtml ? `<div class="kpi-sub">${subHtml}</div>` : ''}</div>`;
+}
 function overviewHtml(inst){
   const L = inst.latest;
-  const na = '<span class="na">N/A</span>';
-  const kindLabel = inst.kind === 'index' ? 'Index' : (inst.kind === 'sector' ? 'Sector' : 'Stock');
   const chAbs = L.day_change_abs, chPct = L.day_change_pct;
-  const tone = (chAbs===null||chAbs===undefined) ? 'flat' : (chAbs>0?'pos':(chAbs<0?'neg':'flat'));
+  const tone = !isNum(chAbs) ? 'flat' : (chAbs>0?'pos':(chAbs<0?'neg':'flat'));
   const tri = tone==='pos' ? '<span class="tri">&#9650;</span>' : (tone==='neg' ? '<span class="tri">&#9660;</span>' : '');
-  const changeHtml = (chAbs===null||chAbs===undefined) ? na
-    : `${tri} ${fmtNum(Math.abs(chAbs),2)} (${fmtNum(Math.abs(chPct),2)}%)`;
-
-  const periods = [];
-  if(L.period_change_1w!==null && L.period_change_1w!==undefined) periods.push(`1W <b style="color:${L.period_change_1w>=0?'var(--green)':'var(--red)'};">${L.period_change_1w>=0?'+':''}${fmtNum(L.period_change_1w,2)}%</b>`);
-  if(L.period_change_1m!==null && L.period_change_1m!==undefined) periods.push(`1M <b style="color:${L.period_change_1m>=0?'var(--green)':'var(--red)'};">${L.period_change_1m>=0?'+':''}${fmtNum(L.period_change_1m,2)}%</b>`);
-
+  const periodKpi = (label, v, sessions) => {
+    const s = signedPct(v);
+    return kpiHtml(label, s ? `<div class="kpi-val ${v>=0?'pos':'neg'}">${s}</div>` : `<div class="kpi-val">${NA}</div>`, `~${sessions} trading sessions`);
+  };
   const verdict = L.technical_verdict;
   const vTone = verdict ? techBadgeTone(verdict==='Mixed' ? 'neutral' : verdict) : 'neutral';
   const reasons = (L.verdict_reasons||[]).map(r=>`<li>${escapeHtml(r)}</li>`).join('');
@@ -2319,55 +2334,135 @@ function overviewHtml(inst){
     : `<span class="verdict-badge tone-neutral">Insufficient Data</span>`;
 
   return `
-    <section class="card overview">
-      <div class="ov-id">
-        <div class="ov-name"><h2>${escapeHtml(inst.label)}</h2><span class="kind-badge">${kindLabel}</span></div>
-        ${inst.sector ? `<div class="ov-sub">${escapeHtml(inst.sector)}</div>` : ''}
-        <div class="ov-sub">${inst.history_days} session${inst.history_days===1?'':'s'} on file</div>
+    <div>
+      <div class="inst-head">
+        <div class="inst-title"><h2>${escapeHtml(inst.label)}</h2><span class="kind-badge">${kindLabel(inst.kind)}</span>${inst.sector ? `<span class="sector-chip">${escapeHtml(inst.sector)}</span>` : ''}</div>
+        <div class="inst-sub">As of ${escapeHtml(inst.as_of || '\u2014')} &middot; ${inst.history_days} session${inst.history_days===1?'':'s'} on file</div>
       </div>
-      <div class="ov-price">
-        <div class="sp-val">${fmtNum(L.close)}</div>
-        <div class="summary-change ${tone}">${changeHtml}</div>
-        <div class="ov-sub">As of ${escapeHtml(inst.as_of || '\u2014')}</div>
+    </div>
+    <div class="kpi-grid">
+      ${kpiHtml('Latest Price', `<div class="kpi-val">${fmtNum(L.close)}</div>`, `As of ${escapeHtml(inst.as_of || '\u2014')}`)}
+      ${kpiHtml('Day Change', isNum(chAbs) ? `<div class="kpi-val ${tone}">${tri}${fmtNum(Math.abs(chAbs),2)}</div>` : `<div class="kpi-val">${NA}</div>`, isNum(chPct) ? `<span class="${tone}">${chAbs>0?'+':(chAbs<0?'-':'')}${fmtNum(Math.abs(chPct),2)}%</span> vs previous close` : '')}
+      ${periodKpi('1 Week', L.period_change_1w, 5)}
+      ${periodKpi('1 Month', L.period_change_1m, 22)}
+      ${kpiHtml('Technical Direction', `<div class="dir-row">${verdictHtml}</div>`, '', 'kpi-dir')}
+    </div>`;
+}
+
+/* ---------------- Technical momentum state ---------------- */
+const MOMENTUM_STATES = [
+  ['Bearish Momentum', 'RSI is below 50 and MACD is below both its signal line and zero.'],
+  ['Oversold with Improving Momentum', 'RSI is oversold (30 or below) while MACD is improving versus the prior session.'],
+  ['Mixed', 'RSI and MACD readings do not align into a single directional state.'],
+  ['Bullish but Potentially Extended', 'RSI is at or above 70 while MACD is above its signal line, so the reading is positive but stretched.'],
+  ['Strong Bullish Momentum', 'RSI is above 50 and MACD is above both its signal line and zero.'],
+];
+function momentumHtml(inst){
+  const L = inst.latest;
+  const state = L.technical_state;
+  const found = MOMENTUM_STATES.find(s => s[0]===state);
+  const tone = state ? techBadgeTone(state==='Mixed' ? 'neutral' : state) : 'off';
+  const desc = state
+    ? (found ? found[1] : 'Combined reading of the RSI and MACD classifications.')
+    : 'The combined state needs both an RSI and a MACD reading, which are not yet available for this instrument.';
+  const segs = MOMENTUM_STATES.map(s => {
+    const on = s[0]===state;
+    return `<div class="mm-seg${on?` on tone-${techBadgeTone(s[0]==='Mixed'?'neutral':s[0])}`:''}"${on?' aria-current="true"':''}>${escapeHtml(s[0])}</div>`;
+  }).join('');
+  return `
+    <section class="card">
+      <h4 class="sec-title">Technical Momentum State</h4>
+      <div class="mm-top">
+        <div>
+          <div class="mm-state tone-${tone}">${state ? escapeHtml(state) : 'Unavailable'}</div>
+          <p class="mm-desc">${escapeHtml(desc)}</p>
+        </div>
+        <div class="mm-inputs">
+          <div class="tech-row"><span>RSI (14)</span>${badge(L.rsi_status)}</div>
+          <div class="tech-row"><span>MACD momentum</span>${badge(L.macd_momentum)}</div>
+          <div class="tech-row"><span>MACD crossover</span>${L.macd_crossover ? `<span class="tech-badge tone-${L.macd_crossover==='No Crossover'?'neutral':techBadgeTone(L.macd_crossover)}">${escapeHtml(L.macd_crossover)}</span>` : NA}</div>
+        </div>
       </div>
-      <div class="ov-side">
-        <div class="lbl">Technical Direction</div>
-        <div class="summary-verdict">${verdictHtml}</div>
-        ${periods.length ? `<div class="summary-periods">${periods.map(p=>`<span>${p}</span>`).join('')}</div>` : ''}
+      <div class="mm-scale">${segs}</div>
+    </section>`;
+}
+
+/* ---------------- RSI analysis ---------------- */
+const RSI_SCALE = [['Oversold','<30'],['Weak','30\u201340'],['Neutral','40\u201360'],['Strong','60\u201370'],['Overbought','\u226570']];
+function rsiAnalysisHtml(inst){
+  const L = inst.latest;
+  const rows = RSI_SCALE.map(r => {
+    const on = L.rsi_status===r[0];
+    return `<div class="scale-row${on?` on tone-${techBadgeTone(r[0])}`:''}"><span class="dot"></span><span>${r[0]}</span><span class="rng">${r[1]}</span></div>`;
+  }).join('');
+  return `
+    <section class="card an-card">
+      <div class="an-side">
+        <h4 class="sec-title">RSI (14)</h4>
+        <div class="rsi-gauge-wrap">${rsiGaugeSvg(L.rsi_14)}</div>
+        <div class="tech-row"><span>Classification</span>${badge(L.rsi_status)}</div>
+        <div class="scale">${rows}</div>
+      </div>
+      <div class="an-main">
+        <div class="chart-head"><span class="lbl">History</span><div class="legend"><span><i style="background:var(--red)"></i>Overbought zone</span><span><i style="background:var(--green)"></i>Oversold zone</span></div></div>
+        <div id="rsiChart" class="chart-box" style="height:300px;"></div>
       </div>
     </section>`;
 }
 
-/* ---------------- Price range bar (period low -- marker -- period high) ---------------- */
-function rangeBarHtml(L){
-  if(L.period_high===null || L.period_high===undefined || L.period_low===null || L.period_low===undefined) return '';
-  const lo = L.period_low, hi = L.period_high, cur = L.close;
-  const pct = (hi>lo) ? Math.max(0, Math.min(100, ((cur-lo)/(hi-lo))*100)) : 50;
+/* ---------------- MACD analysis ---------------- */
+function crossoverDescription(L){
+  if(L.macd_crossover==='Bullish Crossover') return 'MACD crossed above its signal line in the latest session.';
+  if(L.macd_crossover==='Bearish Crossover') return 'MACD crossed below its signal line in the latest session.';
+  if(L.macd_crossover==='No Crossover'){
+    if(isNum(L.macd) && isNum(L.macd_signal)){
+      if(L.macd > L.macd_signal) return 'No crossover in the latest session; MACD remains above its signal line.';
+      if(L.macd < L.macd_signal) return 'No crossover in the latest session; MACD remains below its signal line.';
+    }
+    return 'No crossover in the latest session.';
+  }
+  return 'Not enough history to evaluate a crossover yet.';
+}
+function macdAnalysisHtml(inst){
+  const L = inst.latest;
+  const hist = isNum(L.macd_histogram) ? `<span class="${L.macd_histogram>=0?'pos':'neg'}">${fmtNum(L.macd_histogram,2)}</span>` : NA;
+  const stat = (label, v) => `<div class="mini-stat"><div class="lbl">${label}</div><div class="v">${v}</div></div>`;
   return `
-    <div class="range-bar-wrap">
-      <div class="range-bar"><div class="range-bar-marker" style="left:${pct.toFixed(1)}%;"></div></div>
-      <div class="range-bar-labels">
-        <span>${fmtNum(lo)} ${L.pct_from_low!==null&&L.pct_from_low!==undefined?`(${L.pct_from_low>=0?'+':''}${fmtNum(L.pct_from_low,1)}%)`:''}</span>
-        <span>${fmtNum(hi)} ${L.pct_from_high!==null&&L.pct_from_high!==undefined?`(${L.pct_from_high>=0?'+':''}${fmtNum(L.pct_from_high,1)}%)`:''}</span>
+    <section class="card an-card">
+      <div class="an-side">
+        <h4 class="sec-title">MACD (12, 26, 9)</h4>
+        <div class="mini-stats">
+          ${stat('MACD', isNum(L.macd) ? fmtNum(L.macd,2) : NA)}
+          ${stat('Signal', isNum(L.macd_signal) ? fmtNum(L.macd_signal,2) : NA)}
+          ${stat('Histogram', hist)}
+        </div>
+        <div>
+          <div class="tech-row"><span>Momentum</span>${badge(L.macd_momentum)}</div>
+          <div class="tech-row"><span>Crossover</span>${L.macd_crossover ? `<span class="tech-badge tone-${L.macd_crossover==='No Crossover'?'neutral':techBadgeTone(L.macd_crossover)}">${escapeHtml(L.macd_crossover)}</span>` : NA}</div>
+          <p class="cross-desc">${escapeHtml(crossoverDescription(L))}</p>
+        </div>
       </div>
-    </div>`;
+      <div class="an-main">
+        <div class="chart-head"><span class="lbl">History</span><div class="legend"><span><i style="background:var(--green)"></i>Histogram &ge; 0</span><span><i style="background:var(--red)"></i>Histogram &lt; 0</span></div></div>
+        <div id="macdChart" class="chart-box" style="height:320px;"></div>
+      </div>
+    </section>`;
 }
 
-/* ---------------- Moving averages + volume context ---------------- */
+/* ---------------- Moving averages + volume ---------------- */
 function maSectionHtml(inst){
   const L = inst.latest;
-  const na = '<span class="na">N/A</span>';
   const maStat = (label, val, status) => `
     <div class="ma-stat">
       <div class="ma-label">${label}</div>
-      <div class="ma-val">${val===null||val===undefined?na:fmtNum(val)}</div>
+      <div class="ma-val">${isNum(val)?fmtNum(val):NA}</div>
       ${status ? `<span class="tech-badge tone-${status==='Above'?'pos':(status==='Below'?'neg':'neutral')}" style="margin-top:8px;">${escapeHtml(status)}</span>` : ''}
     </div>`;
   const crossFlags = [];
   if(L.golden_cross) crossFlags.push('<span class="tech-badge tone-pos">Golden Cross</span>');
   if(L.death_cross) crossFlags.push('<span class="tech-badge tone-neg">Death Cross</span>');
-  const volStat = (L.volume_relative!==null && L.volume_relative!==undefined)
-    ? `<div class="ma-stat"><div class="ma-label">Volume</div><div class="ma-val">${fmtNum(L.volume_relative,2)}x</div><div class="ov-sub" style="margin-top:4px;">vs average volume</div></div>` : '';
+  const volStat = isNum(L.volume_relative)
+    ? `<div class="ma-stat"><div class="ma-label">Volume</div><div class="ma-val">${fmtNum(L.volume_relative,2)}x</div><div class="inst-sub" style="margin-top:4px;">vs average volume</div></div>` : '';
   return `
     <section class="card">
       <h4 class="sec-title">Moving Averages &amp; Volume</h4>
@@ -2375,17 +2470,154 @@ function maSectionHtml(inst){
         ${maStat('SMA 20', L.sma_20, L.price_vs_sma_20)}
         ${maStat('SMA 50', L.sma_50, L.price_vs_sma_50)}
         ${maStat('SMA 200', L.sma_200, L.price_vs_sma_200)}
-        <div class="ma-stat">
-          <div class="ma-label">Period Range</div>
-          ${rangeBarHtml(L)}
-        </div>
+        <div class="ma-stat"><div class="ma-label">Period Range</div>${rangeBarHtml(L)}</div>
         ${volStat}
       </div>
       ${crossFlags.length ? `<div class="ma-flags">${crossFlags.join('')}</div>` : ''}
     </section>`;
 }
 
-/* ---------------- Tabs (mobile accordion / desktop all-visible) ---------------- */
+/* ---------------- Support & Resistance ---------------- */
+function srTableHtml(zones, kind, nearestMid){
+  if(!zones || !zones.length) return `<div class="sr-empty">No ${kind} zone detected.</div>`;
+  const maxScore = Math.max(...zones.map(z => z.strength_score||0), 100);
+  const rows = zones.map(z => {
+    const react = isNum(z.average_reaction_pct) ? `<span class="${z.average_reaction_pct>=0?'pos':'neg'}">${z.average_reaction_pct>=0?'+':''}${fmtNum(z.average_reaction_pct,2)}%</span>` : '<span class="na">\u2014</span>';
+    const w = Math.max(0, Math.min(100, ((z.strength_score||0)/maxScore)*100));
+    return `<tr>
+      <td><b>${fmtNum(z.low)} &ndash; ${fmtNum(z.high)}</b>${(nearestMid!==null && nearestMid!==undefined && z.mid===nearestMid) ? '<span class="nearest-tag">Nearest</span>' : ''}</td>
+      <td class="num">${z.touches}</td>
+      <td>${fmtDate(z.last_touch_date)}</td>
+      <td class="num">${react}</td>
+      <td class="num">${isNum(z.distance_pct) ? fmtNum(z.distance_pct,2)+'%' : '<span class="na">\u2014</span>'}</td>
+      <td class="num"><div class="str"><div class="str-bar"><i style="width:${w.toFixed(0)}%"></i></div><b>${fmtNum(z.strength_score,1)}</b></div></td>
+    </tr>`;
+  }).join('');
+  return `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Zone</th><th class="num">Touches</th><th>Last Touch</th><th class="num">Reaction</th><th class="num">Distance</th><th class="num">Strength</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+function srSectionHtml(sr){
+  if(!sr) return '';
+  if(sr.current_price===null || sr.current_price===undefined){
+    return `<section class="card"><h4 class="sec-title">Support &amp; Resistance</h4><div class="sr-empty">Not enough historical data yet to detect support/resistance zones.</div></section>`;
+  }
+  const dash = '\u2014';
+  const stat = (label, v, sub) => `<div class="lv-stat"><div class="lbl">${label}</div><div class="v">${v}</div>${sub?`<div class="s">${sub}</div>`:''}</div>`;
+  const flags = [];
+  if(sr.potential_resistance_breakout) flags.push('<span class="tech-badge tone-pos">Potential Resistance Breakout</span>');
+  if(sr.potential_support_breakdown) flags.push('<span class="tech-badge tone-neg">Potential Support Breakdown</span>');
+  if(sr.ohlc_available === false) flags.push('<span class="tech-badge tone-neutral">Approximate &mdash; no intraday High/Low data</span>');
+  return `
+    <section class="card">
+      <h4 class="sec-title">Support &amp; Resistance</h4>
+      <div class="lv-stats">
+        ${stat('Nearest Support', isNum(sr.nearest_support)?fmtNum(sr.nearest_support):dash, isNum(sr.distance_to_support_pct)?fmtNum(sr.distance_to_support_pct,2)+'% below':'')}
+        ${stat('Nearest Resistance', isNum(sr.nearest_resistance)?fmtNum(sr.nearest_resistance):dash, isNum(sr.distance_to_resistance_pct)?fmtNum(sr.distance_to_resistance_pct,2)+'% above':'')}
+      </div>
+      <div class="sr-cols">
+        <div class="sr-col support"><h5>Support Zones</h5>${srTableHtml(sr.support,'support',sr.nearest_support)}</div>
+        <div class="sr-col resistance"><h5>Resistance Zones</h5>${srTableHtml(sr.resistance,'resistance',sr.nearest_resistance)}</div>
+      </div>
+      ${flags.length ? `<div class="sr-flags">${flags.join('')}</div>` : ''}
+    </section>`;
+}
+
+/* ---------------- Fibonacci retracement ---------------- */
+function fibLevelRowHtml(lv){
+  const relTone = lv.relation==='Above' ? 'pos' : (lv.relation==='Below' ? 'neg' : 'neutral');
+  const confTone = lv.confluence==='Support' ? 'pos' : (lv.confluence==='Resistance' ? 'neg' : 'neutral');
+  return `
+    <tr>
+      <td><b>${escapeHtml(lv.level)}</b></td>
+      <td class="num">${isNum(lv.price)?fmtNum(lv.price):NA}</td>
+      <td class="num">${isNum(lv.distance_pct)?fmtNum(lv.distance_pct,2)+'%':NA}</td>
+      <td>${lv.relation?`<span class="tech-badge tone-${relTone}">${escapeHtml(lv.relation)}</span>`:NA}</td>
+      <td>${(lv.confluence && lv.confluence!=='No')?`<span class="tech-badge tone-${confTone}">${escapeHtml(lv.confluence)}</span>`:'<span class="na">No</span>'}</td>
+    </tr>`;
+}
+function fibSectionHtml(fib){
+  if(!fib) return '';
+  if(fib.current_price===null || fib.current_price===undefined || !fib.levels || !fib.levels.length){
+    return `<section class="card"><h4 class="sec-title">Fibonacci Retracement</h4><div class="sr-empty">Not enough confirmed swing structure yet to compute Fibonacci levels.</div></section>`;
+  }
+  const coreLevels = fib.levels.filter(lv => lv.level!=='0.0%' && lv.level!=='100.0%');
+  const rows = coreLevels.map(fibLevelRowHtml).join('');
+  const ohlcFlag = fib.ohlc_available===false
+    ? `<div class="sr-flags"><span class="tech-badge tone-neutral">Approximate &mdash; no intraday High/Low data</span></div>` : '';
+  const stat = (label, v, sub) => `<div class="lv-stat"><div class="lbl">${label}</div><div class="v">${v}</div>${sub?`<div class="s">${sub}</div>`:''}</div>`;
+  const nearest = fib.nearest_fib_pct
+    ? stat('Nearest Level', `${escapeHtml(fib.nearest_fib_pct)}${isNum(fib.nearest_fib_price)?' &middot; '+fmtNum(fib.nearest_fib_price):''}`,
+           (isNum(fib.nearest_distance_pct)?fmtNum(fib.nearest_distance_pct,2)+'% away':'') + ((fib.nearest_confluence && fib.nearest_confluence!=='No')?' &middot; '+escapeHtml(fib.nearest_confluence)+' confluence':''))
+    : '';
+  const trendTone = fib.trend==='Upward' ? 'pos' : (fib.trend==='Downward' ? 'neg' : 'flat');
+  return `
+    <section class="card">
+      <h4 class="sec-title">Fibonacci Retracement</h4>
+      <div class="lv-stats">
+        ${stat('Swing Low', fmtNum(fib.swing_low))}
+        ${stat('Swing High', fmtNum(fib.swing_high))}
+        ${stat('Current Price', fmtNum(fib.current_price))}
+        ${stat('Trend', `<span class="${trendTone}">${escapeHtml(fib.trend||'\u2014')}</span>`)}
+        ${nearest}
+      </div>
+      <div class="tbl-wrap">
+        <table class="tbl">
+          <thead><tr><th>Level</th><th class="num">Price</th><th class="num">Distance</th><th>Relation</th><th>S/R Confluence</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+      ${ohlcFlag}
+    </section>`;
+}
+
+/* ---------------- Panel assembly ---------------- */
+function historyNote(inst){
+  const L = inst.latest, n = inst.history_days, need = [];
+  if(!isNum(L.rsi_14) && n < MIN_HISTORY.rsi14) need.push(`RSI needs ${MIN_HISTORY.rsi14} sessions`);
+  if(!isNum(L.macd) && n < MIN_HISTORY.macd) need.push(`MACD needs ${MIN_HISTORY.macd} sessions`);
+  return need.length ? `Limited history for ${escapeHtml(inst.label)}: ${need.join(' and ')} (${n} on file).` : '';
+}
+function panelHtml(inst){
+  const L = inst.latest;
+  const note = historyNote(inst);
+  return `
+    <div class="stack">
+      ${overviewHtml(inst)}
+      ${note ? `<div class="note">${note}</div>` : ''}
+
+      <div class="tab-nav">
+        <button class="active" data-tab="tabOverview">Overview</button>
+        <button data-tab="tabIndicators">Indicators</button>
+        <button data-tab="tabAverages">Averages</button>
+        <button data-tab="tabLevels">Levels</button>
+      </div>
+
+      <div id="tabOverview" class="tab-panel active">
+        <section class="card">
+          <div class="chart-head">
+            <h4 class="sec-title">Price</h4>
+            <div class="legend"><span><i style="background:var(--accent)"></i>Close</span><span><i style="background:var(--green)"></i>Support zone</span><span><i style="background:var(--red)"></i>Resistance zone</span></div>
+          </div>
+          <div id="priceChart" class="chart-box" style="height:340px;"></div>
+        </section>
+        ${momentumHtml(inst)}
+      </div>
+
+      <div id="tabIndicators" class="tab-panel">
+        ${rsiAnalysisHtml(inst)}
+        ${macdAnalysisHtml(inst)}
+      </div>
+
+      <div id="tabAverages" class="tab-panel">${maSectionHtml(inst)}</div>
+
+      <div id="tabLevels" class="tab-panel">
+        ${srSectionHtml(inst.support_resistance)}
+        ${fibSectionHtml(inst.fibonacci)}
+      </div>
+
+      <div class="foot-note">Descriptive technical classification only &mdash; not a trading recommendation. Support/resistance strength scores (touches, reaction, recency, volume, proximity) and Fibonacci levels are relative technical references, not probabilities.</div>
+    </div>`;
+}
+
 function initTabs(root){
   const nav = root.querySelector('.tab-nav');
   if(!nav) return;
@@ -2395,89 +2627,26 @@ function initTabs(root){
     root.querySelectorAll('.tab-panel').forEach(p=>p.classList.remove('active'));
     btn.classList.add('active');
     root.querySelector('#'+btn.getAttribute('data-tab')).classList.add('active');
+    drawCharts(currentInst()); // charts in a newly shown tab are drawn at their real width
   }));
 }
 
-function panelHtml(inst){
-  const na = '<span class="na">N/A</span>';
-  const badge = (label) => label ? `<span class="tech-badge tone-${techBadgeTone(label)}">${escapeHtml(label)}</span>` : na;
-  const num = (v, d) => (v===null||v===undefined) ? na : `<b>${fmtNum(v, d===undefined?2:d)}</b>`;
-  const L = inst.latest;
-  const insufficientNote = (L.rsi_14===null && L.macd===null)
-    ? `Insufficient historical data for ${escapeHtml(inst.label)} RSI/MACD yet (need ${inst.history_days} session${inst.history_days===1?'':'s'} on file so far).`
-    : '';
-  const histClass = (L.macd_histogram===null||L.macd_histogram===undefined) ? '' : (L.macd_histogram>=0?'tone-pos':'tone-neg');
-
-  return `
-    <div class="stack">
-      ${overviewHtml(inst)}
-      ${insufficientNote ? `<div class="note">${insufficientNote}</div>` : ''}
-
-      <div class="tab-nav">
-        <button class="active" data-tab="tabOverview">Overview</button>
-        <button data-tab="tabSR">S&amp;R</button>
-        <button data-tab="tabFib">Fibonacci</button>
-        <button data-tab="tabCharts">Charts</button>
-      </div>
-
-      <div id="tabOverview" class="tab-panel active">
-        <div>
-          <h3 class="sec-title">Technical Indicators</h3>
-          <div class="ind-grid">
-            <section class="card ind-card">
-              <h5>RSI (14)</h5>
-              <div class="rsi-gauge-wrap">${rsiGaugeSvg(L.rsi_14)}</div>
-              <div class="tech-row"><span>Status</span>${badge(L.rsi_status)}</div>
-            </section>
-            <section class="card ind-card">
-              <h5>MACD (12, 26, 9)</h5>
-              <div class="tech-row"><span>MACD</span>${num(L.macd)}</div>
-              <div class="tech-row"><span>Signal</span>${num(L.macd_signal)}</div>
-              <div class="tech-row"><span>Histogram</span>${(L.macd_histogram===null||L.macd_histogram===undefined)?na:`<b style="color:${histClass==='tone-pos'?'var(--green)':'var(--red)'};">${fmtNum(L.macd_histogram,2)}</b>`}</div>
-            </section>
-            <section class="card ind-card">
-              <h5>Momentum</h5>
-              <div class="tech-row"><span>Momentum</span>${badge(L.macd_momentum)}</div>
-              <div class="tech-row"><span>Crossover</span>${L.macd_crossover ? `<span class="tech-badge tone-${L.macd_crossover==='No Crossover'?'neutral':techBadgeTone(L.macd_crossover)}">${escapeHtml(L.macd_crossover)}</span>` : na}</div>
-              ${L.technical_state ? `<div class="tech-row"><span>State</span>${badge(L.technical_state)}</div>` : ''}
-            </section>
-            <section class="card ind-card">
-              <h5>Fibonacci ${L.trend_direction==='Upward'?'&#8599;':(L.trend_direction==='Downward'?'&#8600;':'')}</h5>
-              <div class="tech-row"><span>Trend</span>${L.trend_direction ? badge(L.trend_direction) : na}</div>
-              <div class="tech-row"><span>Nearest Level</span>${L.nearest_fib_pct ? `<b>${escapeHtml(L.nearest_fib_pct)}</b>` : na}</div>
-              <div class="tech-row"><span>Level Price</span>${L.nearest_fib_pct ? num(L.nearest_fib_price) : na}</div>
-              <div class="tech-row"><span>Distance</span>${L.nearest_fib_distance_pct!==null&&L.nearest_fib_distance_pct!==undefined?`<b>${fmtNum(L.nearest_fib_distance_pct,2)}%</b>`:na}</div>
-            </section>
-          </div>
-        </div>
-        ${maSectionHtml(inst)}
-      </div>
-
-      <div class="dual">
-        <div id="tabSR" class="tab-panel">${srSectionHtml(inst.support_resistance)}</div>
-        <div id="tabFib" class="tab-panel">${fibSectionHtml(inst.fibonacci)}</div>
-      </div>
-
-      <div id="tabCharts" class="tab-panel">
-        <section class="card">
-          <div class="chart-head"><h4 class="sec-title">Price</h4><span class="chart-sub">Shaded bands: support (green) and resistance (red)</span></div>
-          <div id="priceChart" class="chart-box" style="height:280px;"></div>
-        </section>
-        <section class="card">
-          <div class="chart-head"><h4 class="sec-title">RSI (14)</h4><span class="chart-sub">Overbought 70 &middot; Midline 50 &middot; Oversold 30</span></div>
-          <div id="rsiChart" class="chart-box" style="height:240px;"></div>
-        </section>
-        <section class="card">
-          <div class="chart-head"><h4 class="sec-title">MACD (12, 26, 9)</h4></div>
-          <div id="macdChart" class="chart-box" style="height:260px;"></div>
-        </section>
-      </div>
-
-      <div class="foot-note">Descriptive technical classification only &mdash; not a trading recommendation. Support/resistance strength scores (touches, reaction, recency, volume, proximity) and Fibonacci levels are relative technical references, not probabilities.</div>
-    </div>`;
-}
-
 let currentKey = DATA.default_key;
+
+function updateSelBar(){
+  /* The instrument header below already names the selection, so this bar
+     shows what can be searched plus the keyboard shortcuts (no repetition). */
+  const bar = document.getElementById('selBar');
+  const sug = DATA.suggestions || [];
+  const n = k => sug.filter(s => s.kind===k).length;
+  const parts = [];
+  if(n('index')) parts.push(n('index') + ' index');
+  if(n('stock')) parts.push(n('stock') + ' stock' + (n('stock')===1?'':'s'));
+  if(n('sector')) parts.push(n('sector') + ' sector' + (n('sector')===1?'':'s'));
+  bar.innerHTML = `
+    <div class="sel-info"><span>Searchable: ${parts.join(' &middot; ') || 'no instruments'}</span></div>
+    <div class="sel-hint no-print"><span class="kbd">&uarr;</span><span class="kbd">&darr;</span> navigate <span class="kbd">Enter</span> select <span class="kbd">Esc</span> close</div>`;
+}
 
 function renderPanel(key){
   currentKey = key;
@@ -2489,41 +2658,68 @@ function renderPanel(key){
   }
   root.innerHTML = panelHtml(inst);
   initTabs(root);
-  if(inst.dates && inst.dates.length){
-    drawPriceChart('priceChart', inst.dates, inst.close, inst.support_resistance);
-    drawRsiChart('rsiChart', inst.dates, inst.rsi_14);
-    drawMacdChart('macdChart', inst.dates, inst.macd, inst.macd_signal, inst.macd_histogram);
-  }
+  drawCharts(inst);
 }
 
 /* ---------------- single search box with suggestions ---------------- */
 function initSearch(){
   const input = document.getElementById('searchInput');
   const dropdown = document.getElementById('acDropdown');
+  const clearBtn = document.getElementById('searchClear');
   const all = DATA.suggestions || [];
+  const GROUP = {index:'Index', stock:'Stocks', sector:'Sectors'};
+  let hiIdx = -1;
 
-  function closeDropdown(){ dropdown.hidden = true; dropdown.innerHTML = ''; }
-
-  function matchesFor(q){
+  function updateClear(){ clearBtn.hidden = !input.value; }
+  function closeDropdown(){
+    dropdown.hidden = true; dropdown.innerHTML = ''; hiIdx = -1;
+    input.setAttribute('aria-expanded','false'); input.removeAttribute('aria-activedescendant');
+  }
+  function allMatches(q){
     if(!q) return all.slice(0, 10);
     const ql = q.toLowerCase();
-    return all.filter(s => s.label.toLowerCase().includes(ql) || (s.sub||'').toLowerCase().includes(ql)).slice(0, 12);
+    return all.filter(s => s.label.toLowerCase().includes(ql) || (s.sub||'').toLowerCase().includes(ql));
   }
-
+  function matchesFor(q){ return q ? allMatches(q).slice(0, 12) : allMatches(q); }
+  function hl(text, q){
+    if(!q) return escapeHtml(text);
+    const i = text.toLowerCase().indexOf(q.toLowerCase());
+    if(i < 0) return escapeHtml(text);
+    return escapeHtml(text.slice(0,i)) + '<mark>' + escapeHtml(text.slice(i, i+q.length)) + '</mark>' + escapeHtml(text.slice(i+q.length));
+  }
+  function renderDropdown(q){
+    const matches = matchesFor(q);
+    dropdown.hidden = false; hiIdx = -1;
+    input.setAttribute('aria-expanded','true');
+    if(!matches.length){
+      const eg = all.find(s => s.kind==='stock');
+      dropdown.innerHTML = `<div class="ac-empty"><b>No matching stock or sector</b>Try a stock symbol${eg ? ' such as ' + escapeHtml(eg.label) : ''} or a sector name.</div>`;
+      return;
+    }
+    let html = '', lastKind = null;
+    matches.forEach((s, i) => {
+      if(s.kind !== lastKind){ html += `<div class="ac-group" role="presentation">${GROUP[s.kind]||'Other'}</div>`; lastKind = s.kind; }
+      html += `<div class="ac-item" role="option" id="ac-opt-${i}" data-key="${escapeHtml(s.key)}">
+        <span class="ac-main">${hl(s.label, q)}</span>
+        <span class="ac-right">${s.sub && s.kind==='stock' ? `<span class="ac-sub">${hl(s.sub, q)}</span>` : ''}<span class="ac-kind">${kindLabel(s.kind)}</span></span>
+      </div>`;
+    });
+    const total = allMatches(q).length;
+    const foot = q ? (total > matches.length ? `Showing ${matches.length} of ${total} matches \u2014 keep typing to narrow` : `${total} match${total===1?'':'es'}`) : 'Suggestions \u2014 start typing to search';
+    dropdown.innerHTML = html + `<div class="ac-foot">${foot}</div>`;
+  }
   function selectSuggestion(s){
     input.value = s.label;
+    updateClear();
     closeDropdown();
     renderPanel(s.key);
   }
 
   input.addEventListener('input', ()=>{
+    updateClear();
     const q = input.value.trim();
     if(!q){ closeDropdown(); renderPanel(DATA.default_key); return; }
-    const matches = matchesFor(q);
-    dropdown.hidden = false;
-    dropdown.innerHTML = matches.length
-      ? matches.map(s=>`<div class="ac-item" data-key="${escapeHtml(s.key)}"><span>${escapeHtml(s.label)}</span>${s.sub?`<span class="ac-sub">${escapeHtml(s.sub)}</span>`:''}</div>`).join('')
-      : '<div class="ac-empty">No matching stock or sector</div>';
+    renderDropdown(q);
     // Exact single match -> update the panel live as the user types.
     const exact = all.find(s => s.label.toLowerCase() === q.toLowerCase());
     if(exact){ renderPanel(exact.key); }
@@ -2535,19 +2731,19 @@ function initSearch(){
     const key = item.getAttribute('data-key');
     const s = all.find(x=>x.key===key);
     if(s) selectSuggestion(s);
+    e.preventDefault();
   });
 
-  input.addEventListener('focus', ()=>{
-    const q = input.value.trim();
-    dropdown.hidden = false;
-    const matches = matchesFor(q);
-    dropdown.innerHTML = matches.length
-      ? matches.map(s=>`<div class="ac-item" data-key="${escapeHtml(s.key)}"><span>${escapeHtml(s.label)}</span>${s.sub?`<span class="ac-sub">${escapeHtml(s.sub)}</span>`:''}</div>`).join('')
-      : '<div class="ac-empty">No matching stock or sector</div>';
+  input.addEventListener('focus', ()=> renderDropdown(input.value.trim()));
+  input.addEventListener('blur', ()=> setTimeout(closeDropdown, 120));
+
+  clearBtn.addEventListener('click', ()=>{
+    input.value = ''; updateClear(); closeDropdown();
+    renderPanel(DATA.default_key);
+    input.focus();
   });
-  /* Keyboard support: Arrow Up/Down to move through suggestions,
-     Enter to select (empty box + Enter -> NEPSE), Escape to close. */
-  let hiIdx = -1;
+
+  /* Keyboard: Arrow Up/Down to move, Enter to select (empty box + Enter -> NEPSE), Esc to close. */
   const acItems = ()=>Array.from(dropdown.querySelectorAll('.ac-item'));
   function setHi(i){
     const its = acItems();
@@ -2555,14 +2751,13 @@ function initSearch(){
     if(!its.length){ hiIdx = -1; return; }
     hiIdx = (i + its.length) % its.length;
     its[hiIdx].classList.add('hi');
+    input.setAttribute('aria-activedescendant', its[hiIdx].id);
     its[hiIdx].scrollIntoView({block:'nearest'});
   }
-  input.addEventListener('input', ()=>{ hiIdx = -1; });
-  input.addEventListener('focus', ()=>{ hiIdx = -1; });
   input.addEventListener('keydown', e=>{
     if(e.key === 'ArrowDown' || e.key === 'ArrowUp'){
       e.preventDefault();
-      if(dropdown.hidden){ input.dispatchEvent(new Event('focus')); }
+      if(dropdown.hidden){ renderDropdown(input.value.trim()); }
       setHi(hiIdx + (e.key === 'ArrowDown' ? 1 : -1));
     } else if(e.key === 'Enter'){
       e.preventDefault();
@@ -2581,7 +2776,6 @@ function initSearch(){
       closeDropdown();
     }
   });
-  input.addEventListener('blur', ()=> setTimeout(closeDropdown, 120));
 }
 
 /* ---------------- boot ---------------- */
@@ -2596,6 +2790,7 @@ initNav();
 if(DATA.meta.warnings && DATA.meta.warnings.length){
   document.getElementById('warnBox').innerHTML = DATA.meta.warnings.map(w=>`<div class="warn-box">${escapeHtml(w)}</div>`).join('');
 }
+updateSelBar();
 initSearch();
 if(DATA.default_key){
   renderPanel(DATA.default_key);
@@ -2603,16 +2798,15 @@ if(DATA.default_key){
   document.getElementById('panelRoot').innerHTML = '<div class="card"><div class="empty-state">No NEPSE data available. Search for a stock or sector above.</div></div>';
 }
 
-/* Re-render the charts on viewport changes (e.g. rotating a phone,
-   resizing a browser window) so the mobile/desktop tick-count floor
-   in xNTicks() is re-applied rather than staying fixed at whatever
-   size the panel first drew at. Debounced to avoid redrawing on
-   every intermediate resize event. */
+/* Redraw ONLY the charts on viewport changes (so the tick-count floor in
+   xNTicks() is re-applied) without rebuilding the panel -- the active
+   tab, scroll position and any open details are preserved. Debounced. */
 let _resizeTimer;
 window.addEventListener('resize', ()=>{
   clearTimeout(_resizeTimer);
-  _resizeTimer = setTimeout(()=>{ if(currentKey) renderPanel(currentKey); }, 250);
+  _resizeTimer = setTimeout(()=>{ drawCharts(currentInst()); }, 250);
 });
+
 """
 
 
@@ -2635,7 +2829,7 @@ def validate_output(payload):
         raise RuntimeError(f"Output file is empty: {OUTPUT_HTML}")
 
     html = OUTPUT_HTML.read_text(encoding="utf-8")
-    if "__REPORT_DATA_JSON__" in html or "__REPORT_JS__" in html:
+    if any(ph in html for ph in ("__REPORT_DATA_JSON__", "__REPORT_JS__", "__MIN_HISTORY_RSI__", "__MIN_HISTORY_MACD__")):
         raise RuntimeError("Unresolved template placeholder left in the output HTML.")
 
     problems = []
@@ -2664,7 +2858,7 @@ def validate_output(payload):
     if "nepse-theme" not in html:
         problems.append("Shared theme key 'nepse-theme' not found.")
     for hook in ("searchInput", "acDropdown", "panelRoot", "themeToggle", "menuToggle", "sidebar", "sbOverlay",
-                 "priceChart", "rsiChart", "macdChart"):
+                 "priceChart", "rsiChart", "macdChart", "searchClear", "selBar"):
         if f'id="{hook}"' not in html and f"'{hook}'" not in html:
             problems.append(f"Expected element/hook '{hook}' not found.")
 
@@ -2706,6 +2900,8 @@ def generate_html_report():
 
     html = HTML_TEMPLATE.replace("__REPORT_DATA_JSON__", payload_json)
     html = html.replace("__REPORT_JS__", REPORT_JS)
+    html = (html.replace("__MIN_HISTORY_RSI__", str(MIN_HISTORY_FOR["rsi14"]))
+                .replace("__MIN_HISTORY_MACD__", str(MIN_HISTORY_FOR["macd"])))
 
     OUTPUT_HTML.write_text(html, encoding="utf-8")
 

@@ -23,9 +23,8 @@ from bs4 import BeautifulSoup
 import pandas as pd
 from pathlib import Path
 
-import os
 import re
-from dotenv import load_dotenv
+import sys
 
 
 # ============================================================
@@ -329,582 +328,119 @@ print("\nFlat Data:")
 print(flat_df.T)
 
 
+
 # ============================================================
-# 11. FIND PROJECT ROOT
+# 11. LOAD PROJECT DATABASE CONNECTION
 # ============================================================
+# Expected layout:
+#   project-root/
+#       common/config.py
+#       common/db.py
+#       src/scraper/nepse_scrapper.py
 
-current_path = Path.cwd()
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
-project_root = None
-
-
-for path in [current_path] + list(
-    current_path.parents
-):
-
-    if (
-        (path / "data").exists()
-        and
-        (path / "src").exists()
-    ):
-
-        project_root = path
-
-        break
+from sqlalchemy import text
+from common.db import engine, check_database_connection
 
 
-if project_root is None:
+# ============================================================
+# 12. SAVE MARKET SUMMARY TO SUPABASE POSTGRESQL
+# ============================================================
+# One row is stored per actual ShareSansar market date.
+# Re-running the scraper for the same date updates that row.
+# No Snowflake or CSV persistence is used.
 
-    raise FileNotFoundError(
-        "Could not find project root."
+TABLE_NAME = "market_summary"
+
+# Convert the flattened DataFrame column names to safe PostgreSQL identifiers.
+# Example: "NEPSE_Pct Change" -> "nepse_pct_change"
+def to_db_column(column_name):
+    name = re.sub(r"[^A-Za-z0-9_]", "_", str(column_name).strip())
+    name = re.sub(r"_+", "_", name).strip("_").lower()
+    if not name:
+        raise ValueError(f"Invalid database column name: {column_name!r}")
+    return name
+
+
+if flat_df.empty:
+    raise RuntimeError("No market summary data was scraped; nothing to save.")
+
+if not check_database_connection():
+    raise ConnectionError(
+        "Could not connect to Supabase PostgreSQL. "
+        "Check DATABASE_URL in your project .env file."
     )
 
+# Keep Date as a PostgreSQL DATE and all market measurements as NUMERIC.
+column_map = {column: to_db_column(column) for column in flat_df.columns}
+if len(set(column_map.values())) != len(column_map):
+    raise ValueError("Two or more DataFrame columns map to the same database column.")
 
-print(
-    f"\nProject root:\n{project_root}"
-)
+db_columns = list(column_map.values())
+if "date" not in db_columns:
+    raise ValueError("The flattened market data does not contain a Date column.")
 
-
-# ============================================================
-# 12. CREATE OUTPUT DIRECTORY
-# ============================================================
-
-output_dir = (
-    project_root
-    / "data"
-    / "raw"
-    / "market_summary"
-)
-
-
-output_dir.mkdir(
-    parents=True,
-    exist_ok=True
-)
-
-
-# ============================================================
-# 13. CREATE MARKET SUMMARY CSV PATH
-# ============================================================
-
-file_path = (
-    output_dir
-    / "market_summary.csv"
-)
-
-
-# ============================================================
-# 14. APPEND / UPDATE MARKET SUMMARY CSV
-# ============================================================
-# If today's market date already exists:
-#       replace the existing row
-#
-# If today's market date does not exist:
-#       append a new row
-#
-# NOTE:
-# "today" is NOT the system date anymore.
-# "market_date" is the actual ShareSansar market date.
-# ============================================================
-
-if (
-    file_path.exists()
-    and
-    file_path.stat().st_size > 0
-):
-
-    # --------------------------------------------------------
-    # Read existing CSV
-    # --------------------------------------------------------
-
-    existing_df = pd.read_csv(
-        file_path
-    )
-
-
-    # --------------------------------------------------------
-    # Make sure Date is a proper date
-    # --------------------------------------------------------
-
-    existing_df["Date"] = pd.to_datetime(
-        existing_df["Date"],
-        errors="coerce"
-    ).dt.date
-
-
-    # --------------------------------------------------------
-    # Check whether market date already exists
-    # --------------------------------------------------------
-
-    if market_date in existing_df["Date"].values:
-
-        # Remove old data for this market date
-
-        existing_df = existing_df[
-            existing_df["Date"] != market_date
-        ]
-
-
-        # Add newly scraped data
-
-        updated_df = pd.concat(
-            [
-                existing_df,
-                flat_df
-            ],
-            ignore_index=True
-        )
-
-
-        # Sort by date
-
-        updated_df["Date"] = pd.to_datetime(
-            updated_df["Date"]
-        ).dt.date
-
-
-        updated_df = updated_df.sort_values(
-            "Date"
-        )
-
-
-        # Save updated file
-
-        updated_df.to_csv(
-            file_path,
-            mode="w",
-            header=True,
-            index=False
-        )
-
-
-        print(
-            f"Replaced market data for "
-            f"{market_date}"
-        )
-
-
+create_columns_sql = []
+for original_column, db_column in column_map.items():
+    if db_column == "date":
+        create_columns_sql.append('"date" DATE PRIMARY KEY')
     else:
+        create_columns_sql.append(f'"{db_column}" NUMERIC(24, 6)')
 
-        # ----------------------------------------------------
-        # Add new market day
-        # ----------------------------------------------------
+create_table_sql = f'''
+CREATE TABLE IF NOT EXISTS public.{TABLE_NAME} (
+    {", ".join(create_columns_sql)}
+)
+'''
 
-        flat_df.to_csv(
-            file_path,
-            mode="a",
-            header=False,
-            index=False
-        )
+# Build a parameterized INSERT ... ON CONFLICT statement.
+quoted_columns = ", ".join(f'"{column}"' for column in db_columns)
+bind_parameters = ", ".join(f":{column}" for column in db_columns)
+update_columns = [column for column in db_columns if column != "date"]
 
-
-        print(
-            f"Added market data for "
-            f"{market_date}"
-        )
-
-
+if update_columns:
+    conflict_action = ", ".join(
+        f'"{column}" = EXCLUDED."{column}"' for column in update_columns
+    )
+    conflict_sql = f'ON CONFLICT ("date") DO UPDATE SET {conflict_action}'
 else:
+    conflict_sql = 'ON CONFLICT ("date") DO NOTHING'
 
-    # ========================================================
-    # FILE DOES NOT EXIST OR IS EMPTY
-    # ========================================================
-
-    flat_df.to_csv(
-        file_path,
-        mode="w",
-        header=True,
-        index=False
-    )
-
-
-    print(
-        "Created/initialized "
-        "market_summary.csv"
-    )
-
-
-# ============================================================
-# 15. DISPLAY FILE LOCATION
-# ============================================================
-
-print(
-    f"\nFile location:\n{file_path}"
+upsert_sql = text(
+    f'''
+    INSERT INTO public.{TABLE_NAME} ({quoted_columns})
+    VALUES ({bind_parameters})
+    {conflict_sql}
+    '''
 )
 
+# Convert the one-row DataFrame into plain Python values for SQLAlchemy.
+record = {}
+for original_column, db_column in column_map.items():
+    value = flat_df.iloc[0][original_column]
+    if pd.isna(value):
+        record[db_column] = None
+    elif db_column == "date":
+        record[db_column] = pd.to_datetime(value).date()
+    else:
+        record[db_column] = float(value)
 
-print("\nFinal Market Data:")
+with engine.begin() as connection:
+    connection.execute(text(create_table_sql))
+    connection.execute(upsert_sql, record)
+
+print("\n" + "=" * 60)
+print("SUPABASE DATABASE SAVE COMPLETED")
+print("=" * 60)
+print(f"Table: public.{TABLE_NAME}")
+print(f"Market date: {market_date}")
+print("Rows inserted/updated: 1")
+print("Existing row for this market date is updated on reruns.")
+
+print("\nSaved market data:")
 print(flat_df.T)
 
-
-# ============================================================
-# 16. OPTIONAL SNOWFLAKE UPLOAD
-# ============================================================
-# Snowflake failure will NOT stop the script.
-# Local CSV has already been saved above.
-# ============================================================
-
-try:
-
-    # --------------------------------------------------------
-    # Import Snowflake only when needed
-    # --------------------------------------------------------
-
-    import snowflake.connector
-
-    from snowflake.connector.pandas_tools import (
-        write_pandas
-    )
-
-
-    # --------------------------------------------------------
-    # 16.1 FIND PROJECT ROOT
-    # --------------------------------------------------------
-
-    sf_project_root = Path.cwd()
-
-
-    while (
-        not (
-            sf_project_root
-            / ".env"
-        ).exists()
-        and
-        sf_project_root
-        != sf_project_root.parent
-    ):
-
-        sf_project_root = (
-            sf_project_root.parent
-        )
-
-
-    if not (
-        sf_project_root
-        / ".env"
-    ).exists():
-
-        raise FileNotFoundError(
-            "Could not find .env file "
-            "in project root."
-        )
-
-
-    # --------------------------------------------------------
-    # 16.2 LOAD .ENV
-    # --------------------------------------------------------
-
-    load_dotenv(
-        sf_project_root / ".env"
-    )
-
-
-    # --------------------------------------------------------
-    # 16.3 CREATE SNOWFLAKE CONNECTION
-    # --------------------------------------------------------
-
-    print(
-        "\nAttempting Snowflake connection..."
-    )
-
-
-    conn = snowflake.connector.connect(
-
-        account=os.getenv(
-            "SNOWFLAKE_ACCOUNT"
-        ),
-
-        user=os.getenv(
-            "SNOWFLAKE_USER"
-        ),
-
-        password=os.getenv(
-            "SNOWFLAKE_PASSWORD"
-        ),
-
-        warehouse=os.getenv(
-            "SNOWFLAKE_WAREHOUSE"
-        ),
-
-        database="NEPSE_DB",
-
-        schema="NEPSE_SCHEMA"
-    )
-
-
-    print(
-        "Snowflake connection "
-        "established successfully!"
-    )
-
-
-    try:
-
-        # ====================================================
-        # 16.4 PREPARE DATAFRAME FOR SNOWFLAKE
-        # ====================================================
-
-        snowflake_df = flat_df.copy()
-
-
-        # ----------------------------------------------------
-        # Standardize column names
-        # ----------------------------------------------------
-
-        snowflake_df.columns = [
-
-            re.sub(
-                r"[^A-Z0-9_]",
-                "_",
-                str(col)
-                .strip()
-                .upper()
-            ).strip("_")
-
-            for col in snowflake_df.columns
-        ]
-
-
-        # ----------------------------------------------------
-        # Convert DATE column
-        # ----------------------------------------------------
-
-        snowflake_df["DATE"] = pd.to_datetime(
-            snowflake_df["DATE"],
-            errors="coerce"
-        ).dt.date
-
-
-        # ----------------------------------------------------
-        # Reset DataFrame index
-        # ----------------------------------------------------
-
-        snowflake_df.reset_index(
-            drop=True,
-            inplace=True
-        )
-
-
-        # ====================================================
-        # 16.5 EXPECTED SNOWFLAKE COLUMNS
-        # ====================================================
-
-        expected_columns = [
-
-            "DATE",
-
-            "NEPSE_OPEN",
-            "NEPSE_HIGH",
-            "NEPSE_LOW",
-            "NEPSE_CLOSE",
-            "NEPSE_POINT_CHANGE",
-            "NEPSE_PCT_CHANGE",
-            "NEPSE_TURNOVER",
-
-            "SENSITIVE_OPEN",
-            "SENSITIVE_HIGH",
-            "SENSITIVE_LOW",
-            "SENSITIVE_CLOSE",
-            "SENSITIVE_POINT_CHANGE",
-            "SENSITIVE_PCT_CHANGE",
-            "SENSITIVE_TURNOVER",
-
-            "FLOAT_OPEN",
-            "FLOAT_HIGH",
-            "FLOAT_LOW",
-            "FLOAT_CLOSE",
-            "FLOAT_POINT_CHANGE",
-            "FLOAT_PCT_CHANGE",
-            "FLOAT_TURNOVER",
-
-            "SENSITIVE_FLOAT_OPEN",
-            "SENSITIVE_FLOAT_HIGH",
-            "SENSITIVE_FLOAT_LOW",
-            "SENSITIVE_FLOAT_CLOSE",
-            "SENSITIVE_FLOAT_POINT_CHANGE",
-            "SENSITIVE_FLOAT_PCT_CHANGE",
-            "SENSITIVE_FLOAT_TURNOVER"
-        ]
-
-
-        # ====================================================
-        # 16.6 CHECK REQUIRED COLUMNS
-        # ====================================================
-
-        missing_columns = [
-
-            col
-            for col in expected_columns
-            if col not in snowflake_df.columns
-
-        ]
-
-
-        if missing_columns:
-
-            raise ValueError(
-                "Missing columns in "
-                f"Snowflake DataFrame: "
-                f"{missing_columns}"
-            )
-
-
-        # ----------------------------------------------------
-        # Keep exact Snowflake column order
-        # ----------------------------------------------------
-
-        snowflake_df = (
-            snowflake_df[
-                expected_columns
-            ]
-            .copy()
-        )
-
-
-        # ====================================================
-        # 16.7 INSERT INTO SNOWFLAKE
-        # ====================================================
-
-        success, nchunks, nrows, output = (
-            write_pandas(
-
-                conn=conn,
-
-                df=snowflake_df,
-
-                database="NEPSE_DB",
-
-                schema="NEPSE_SCHEMA",
-
-                table_name="MARKET_SUMMARY",
-
-                auto_create_table=False,
-
-                overwrite=False
-            )
-        )
-
-
-        # ====================================================
-        # 16.8 DISPLAY UPLOAD RESULT
-        # ====================================================
-
-        print(
-            "\n========================================"
-        )
-
-        print(
-            "SNOWFLAKE UPLOAD RESULT"
-        )
-
-        print(
-            "========================================"
-        )
-
-        print(
-            "Success       :",
-            success
-        )
-
-        print(
-            "Rows inserted :",
-            nrows
-        )
-
-        print(
-            "Chunks        :",
-            nchunks
-        )
-
-
-        if success:
-
-            print(
-                "\nData successfully inserted into "
-                "NEPSE_DB.NEPSE_SCHEMA.MARKET_SUMMARY"
-            )
-
-        else:
-
-            print(
-                "\nData insertion failed."
-                " Local CSV is safe."
-            )
-
-
-    finally:
-
-        # ====================================================
-        # 16.9 CLOSE SNOWFLAKE CONNECTION
-        # ====================================================
-
-        try:
-
-            conn.close()
-
-            print(
-                "Snowflake connection closed."
-            )
-
-        except Exception as close_error:
-
-            print(
-                "Could not close Snowflake "
-                f"connection: {close_error}"
-            )
-
-
-except Exception as snowflake_error:
-
-    # ========================================================
-    # SNOWFLAKE ERROR
-    # ========================================================
-    # IMPORTANT:
-    # Do not stop the scraper.
-    # Local CSV has already been saved.
-    # ========================================================
-
-    print(
-        "\n========================================"
-    )
-
-    print(
-        "SNOWFLAKE STEP SKIPPED"
-    )
-
-    print(
-        "========================================"
-    )
-
-    print(
-        f"Reason: {snowflake_error}"
-    )
-
-    print(
-        "Local CSV data is already saved."
-    )
-
-    print(
-        "Continuing without Snowflake..."
-    )
-
-
-# ============================================================
-# 17. FINISHED
-# ============================================================
-
-print(
-    "\n===================================="
-)
-
-print(
-    "Market summary scraping completed"
-)
-
-print(
-    "===================================="
-)
-
-print(
-    f"\nFiles saved to:\n{output_dir}"
-)
+print("\nMarket summary scraping completed successfully.")

@@ -3464,6 +3464,7 @@ def build_historical_shell_html(rankings: dict = None) -> str:
         <input type="text" id="historySelect" list="historyBrokerList" value=""
                placeholder="e.g. Broker 12 or 12" autocomplete="off">
         <datalist id="historyBrokerList"></datalist>
+        <div class="entity-bar" id="historySelected" hidden></div>
       </div>
       <p id="historySelectHint" class="empty-note" hidden></p>
 
@@ -3472,6 +3473,7 @@ def build_historical_shell_html(rankings: dict = None) -> str:
         <input type="text" id="historyScriptSelect" list="historyScriptList" value=""
                placeholder="e.g. NABIL" autocomplete="off">
         <datalist id="historyScriptList"></datalist>
+        <div class="entity-bar" id="historyScriptSelected" hidden></div>
       </div>
       <p id="historyScriptSelectHint" class="empty-note" hidden></p>
 
@@ -3483,7 +3485,7 @@ def build_historical_shell_html(rankings: dict = None) -> str:
 
     <div id="historyPanels" class="history-panels">
       <div id="historyBrokerPanel">
-        <div id="historyKpis" class="mini-kpis"></div>
+        <div id="historyKpis" class="mini-kpis"><div class="skeleton" aria-busy="true"></div></div>
         <div class="grid-2">
           <section class="card"><div class="card-head"><h2>Buy vs Sell by Period</h2></div><div id="historyChart"></div></section>
           <section class="card"><div class="card-head"><h2>Broker &mdash; Rolling-Period Activity</h2></div>
@@ -3552,12 +3554,13 @@ def build_scanner_shell_html() -> str:
         <input type="text" id="scannerSelect" list="scannerList" value="" placeholder="e.g. NABIL" autocomplete="off">
         <datalist id="scannerList"></datalist>
         <span class="control-hint" id="scannerCount"></span>
+        <div class="entity-bar" id="scannerSelected" hidden></div>
       </div>
       <p id="scannerSelectHint" class="empty-note" hidden></p>
     </section>
     <div id="scannerBody">
       <section class="card"><div class="card-head"><h2>Stock Overview <small>(latest trading date)</small></h2></div>
-        <div id="scannerOverview" class="mini-kpis"></div></section>
+        <div id="scannerOverview" class="mini-kpis"><div class="skeleton" aria-busy="true"></div></div></section>
       <div class="stack stack-gap">
         <section class="card"><div class="card-head"><h2>Top 10 Buyer Brokers</h2></div><div id="scannerTopBuyers"></div></section>
         <section class="card"><div class="card-head"><h2>Top 10 Seller Brokers</h2></div><div id="scannerTopSellers"></div></section>
@@ -3588,30 +3591,32 @@ def build_scanner_shell_html() -> str:
 # In[49]:
 
 # ---- NMI shared design system -------------------------------------------------------------------
-# These tokens (and the type scale) are intentionally identical in all three NEPSE reports
-# (Market Summary, Broker Analysis, Technical Analysis). Dark navy is the default; the light theme
-# uses the same variable names so one stylesheet serves both.
+# ONE token block shared by all three NEPSE reports (Market Summary, Broker Analysis, Technical
+# Analysis). To change the platform's look, change these variables only.
+#   neutral/info = blue (--accent)   positive = green (--pos)   negative = red (--neg)
+# Font: Inter when installed, otherwise the platform system stack (no web-font download, so the
+# report stays fully standalone/offline).
 CSS_TOKENS = r"""
 :root {
   color-scheme: light;
-  --bg: #f3f6fb; --surface: #ffffff; --surface-2: #f6f8fc; --surface-3: #eaf0f8;
-  --border: #dde4ef; --border-strong: #c3cfe0;
-  --text: #1a2638; --heading: #0b1627; --muted: #55657d;
-  --accent: #0d9488; --accent-soft: #dcf5f1; --accent-ink: #0b7a70;
-  --pos: #0f9d6e; --pos-bg: #ddf5ec; --neg: #d03b3b; --neg-bg: #fbe6e6;
-  --warn: #95560a; --warn-bg: #fff3d9; --warn-border: #efc46f;
+  --bg: #f5f7fb; --surface: #ffffff; --surface-2: #f8fafc; --surface-3: #eef2f7;
+  --border: #e2e8f0; --border-strong: #cbd5e1;
+  --text: #1e293b; --heading: #0f172a; --muted: #64748b;
+  --accent: #2563eb; --accent-soft: #e8f0fe; --accent-ink: #1d4ed8;
+  --pos: #059669; --pos-bg: #dcfce7; --neg: #dc2626; --neg-bg: #fee2e2;
+  --warn: #92580a; --warn-bg: #fff4dc; --warn-border: #efc46f;
   --shadow: none;
-  --radius: 12px; --sb-w: 296px; --top-h: 64px;
+  --radius: 12px; --sb-w: 272px; --top-h: 64px;
   --fs-xs: 12.5px; --fs-sm: 13.5px; --fs-base: 15px; --fs-md: 16px; --fs-lg: 18px; --fs-xl: 26px; --fs-kpi: 26px;
-  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0a1220; --surface: #101a2e; --surface-2: #0d1627; --surface-3: #16233b;
-  --border: #1e2c47; --border-strong: #2a3c5e;
-  --text: #e8eef9; --heading: #ffffff; --muted: #9aa9c2;
-  --accent: #2dd4bf; --accent-soft: #0f2a33; --accent-ink: #5eead4;
-  --pos: #2dd4a0; --pos-bg: #0e2b27; --neg: #f87171; --neg-bg: #2e1620;
+  --bg: #0a0f1e; --surface: #0f172a; --surface-2: #0c1426; --surface-3: #16213a;
+  --border: #1e2a44; --border-strong: #2c3b5c;
+  --text: #e2e8f0; --heading: #f8fafc; --muted: #94a3b8;
+  --accent: #3b82f6; --accent-soft: #12233f; --accent-ink: #7db3ff;
+  --pos: #34d399; --pos-bg: #0d2a22; --neg: #f87171; --neg-bg: #2d1519;
   --warn: #fbbf24; --warn-bg: #2b2210; --warn-border: #5b4414;
   --shadow: none;
 }
@@ -3714,12 +3719,13 @@ CSS_COMPONENTS = r"""
 .stack { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
 
 .kpi-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; margin-bottom: 18px; }
-.kpi-grid.kpi-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .kpi-grid.kpi-board { grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
 .kpi-card {
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
   padding: 16px 18px; min-width: 0;
 }
+.kpi-card.tone-pos { border-left: 3px solid var(--pos); }
+.kpi-card.tone-neg { border-left: 3px solid var(--neg); }
 .kpi-card.tone-pos .kpi-value { color: var(--pos); }
 .kpi-card.tone-neg .kpi-value { color: var(--neg); }
 .kpi-label { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 700; margin-bottom: 6px; }
@@ -3776,7 +3782,6 @@ CSS_COMPONENTS = r"""
   padding: 6px 18px; font-size: var(--fs-sm); font-weight: 700; cursor: pointer;
 }
 .view-all-btn:hover { background: var(--accent-soft); }
-.empty-note { color: var(--muted); font-size: var(--fs-sm); font-style: italic; padding: 8px 0; margin: 0; }
 
 .insight-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .insight { display: grid; grid-template-columns: 10px 1fr; gap: 10px; font-size: var(--fs-base); line-height: 1.55; }
@@ -3852,7 +3857,7 @@ table.kv-table td.kv-key { font-weight: 600; color: var(--muted); width: 55%; }
 CSS_RESPONSIVE = r"""
 @media (max-width: 1280px) { .grid-2.grid-lean, .grid-2.grid-lean-r { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 1200px) { .grid-2.grid-wide { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 1100px) { .grid-2, .grid-2.grid-lean, .grid-2.grid-lean-r { grid-template-columns: minmax(0, 1fr); } .grid-2 > .card { height: auto; } .kpi-grid.kpi-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 1100px) { .grid-2, .grid-2.grid-lean, .grid-2.grid-lean-r { grid-template-columns: minmax(0, 1fr); } .grid-2 > .card { height: auto; } }
 @media (max-width: 900px) {
   .main { margin-left: 0; }
   #menuToggle { display: inline-flex; }
@@ -3874,9 +3879,8 @@ CSS_RESPONSIVE = r"""
   .tb-meta { order: 3; width: 100%; gap: 6px; }
   .tb-meta .chip { flex: 1 1 0; }
   .chip b { font-size: 10.5px; }
-  .kpi-grid, .kpi-grid.kpi-metrics, .kpi-grid.kpi-board { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .kpi-grid, .kpi-grid.kpi-board { grid-template-columns: 1fr 1fr; gap: 10px; }
   .kpi-value { font-size: 21px; }
-  .kpi-grid.kpi-metrics .kpi-card:nth-child(3) { grid-column: 1 / -1; }
   .card { padding: 16px 15px; }
   .view-head h1 { font-size: 22px; }
   .control-row input[type="text"], .search-box input.row-filter { min-width: 0; width: 100%; max-width: none; }
@@ -3884,7 +3888,7 @@ CSS_RESPONSIVE = r"""
   .dbar, .sbar { grid-template-columns: 72px minmax(0, 1fr) 78px; gap: 8px; font-size: 13.5px; }
   .pbar { grid-template-columns: 72px minmax(0, 1fr); gap: 8px; }
 }
-@media (max-width: 380px) { .kpi-grid, .kpi-grid.kpi-metrics, .kpi-grid.kpi-board { grid-template-columns: 1fr; } }
+@media (max-width: 380px) { .kpi-grid, .kpi-grid.kpi-board { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { .sidebar { transition: none !important; } }
 @media print {
   .sidebar, .topbar, .scrim, .no-print { display: none !important; }
@@ -3892,7 +3896,98 @@ CSS_RESPONSIVE = r"""
 }
 """
 
-REPORT_CSS = "\n".join([CSS_TOKENS, CSS_LAYOUT, CSS_COMPONENTS, CSS_TABLES_CHARTS, CSS_RESPONSIVE])
+
+CSS_TERMINAL = r"""
+/* ---- Overview stat strip: the six market KPIs read as one hairline-divided band ---- */
+.kpi-grid.kpi-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.kpi-metrics .kpi-card { background: transparent; border: 0; border-radius: 0; padding: 18px 22px;
+  border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.kpi-metrics .kpi-card:nth-child(3n) { border-right: 0; }
+.kpi-metrics .kpi-card:nth-child(n+4) { border-bottom: 0; }
+.kpi-metrics .kpi-value { font-size: 24px; }
+.kpi-board .kpi-card { border-radius: var(--radius); }
+.badge { border-radius: 6px; padding: 2px 8px; }
+
+/* ---- Tables: sticky header + sticky first column, divider, calm hover ---- */
+.table-wrap table.data-table th:first-child, .table-wrap table.data-table td:first-child {
+  position: sticky; left: 0; background: var(--surface); border-right: 1px solid var(--border); z-index: 2; }
+.table-wrap table.data-table th:first-child { z-index: 4; background: var(--surface-3); }
+.table-wrap table.data-table tbody tr:hover td:first-child { background: var(--surface-2); }
+table.data-table td, table.data-table th { font-variant-numeric: tabular-nums; }
+.b-track { height: 16px; border-radius: 5px; }
+
+/* ---- Terminal search field + suggestion dropdown ---- */
+.search-field { position: relative; display: inline-flex; align-items: center; flex: 1 1 300px; max-width: 440px; min-width: 220px; }
+.search-field input[type="text"] { width: 100%; max-width: none; height: 44px; padding: 0 40px 0 42px; border-radius: 10px;
+  background: var(--surface-2); border: 1px solid var(--border-strong); color: var(--heading);
+  font-size: var(--fs-md); font-weight: 600; letter-spacing: .01em; }
+.search-field input[type="text"]::placeholder { color: var(--muted); font-weight: 500; }
+.search-field .sf-icon { position: absolute; left: 14px; width: 18px; height: 18px; color: var(--muted); pointer-events: none; }
+.search-field .sf-clear { position: absolute; right: 8px; width: 28px; height: 28px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--muted); font-size: 20px; line-height: 1; cursor: pointer; }
+.search-field .sf-clear:hover { background: var(--surface-3); color: var(--heading); }
+.combo-list { position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 60; max-height: 320px; overflow: auto;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: 10px; padding: 6px;
+  box-shadow: 0 14px 34px rgba(2, 6, 23, .38); }
+.combo-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 11px;
+  border-radius: 7px; cursor: pointer; font-size: 14.5px; color: var(--text); }
+.combo-item .ci-main { font-weight: 700; color: var(--heading); }
+.combo-item .ci-main mark { background: transparent; color: var(--accent-ink); }
+.combo-item .ci-meta { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }
+.combo-item.active, .combo-item:hover { background: var(--accent-soft); }
+.combo-empty { padding: 14px 11px; color: var(--muted); font-size: 14px; }
+.combo-foot { margin-top: 4px; padding: 7px 11px 3px; border-top: 1px solid var(--border); font-size: var(--fs-xs); color: var(--muted); }
+.search-box input.row-filter { padding-left: 38px; background-repeat: no-repeat; background-position: 12px center; background-size: 16px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E"); }
+
+/* ---- Selected-entity bar (broker / stock identity above results) ---- */
+.entity-bar { flex: 1 1 100%; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 8px; padding: 12px 16px;
+  border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 10px; background: var(--surface-2); }
+.entity-bar[hidden] { display: none; }
+.entity-bar .eb-name { font-size: 20px; font-weight: 800; color: var(--heading); letter-spacing: .01em; }
+.entity-bar .eb-tag { display: inline-block; padding: 2px 10px; border-radius: 6px; font-size: var(--fs-sm); font-weight: 700;
+  background: var(--accent-soft); color: var(--accent-ink); }
+
+/* ---- Empty / no-result / loading states ---- */
+.empty-note { color: var(--muted); font-size: var(--fs-sm); padding: 16px 18px; margin: 0; text-align: center;
+  border: 1px dashed var(--border-strong); border-radius: 10px; background: var(--surface-2); }
+p.empty-note[id$="Hint"] { text-align: left; border-style: solid; border-color: var(--warn-border); background: var(--warn-bg); color: var(--warn); font-weight: 600; }
+p.empty-note[id$="Hint"][data-state="idle"] { border-color: var(--border-strong); background: var(--surface-2); color: var(--muted); font-weight: 500; }
+.skeleton { grid-column: 1 / -1; height: 64px; border-radius: 10px; background: var(--surface-3); animation: nmi-pulse 1.3s ease-in-out infinite; }
+@keyframes nmi-pulse { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
+
+/* ---- Mini KPI tiles: keep currency values on one line on wide screens ---- */
+@media (min-width: 701px) {
+  .mini-kpis { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+  .mini-kpi .mk-value { white-space: nowrap; }
+}
+
+/* ---- Responsive ---- */
+@media (max-width: 1100px) {
+  .kpi-grid.kpi-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpi-metrics .kpi-card { border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+  .kpi-metrics .kpi-card:nth-child(2n) { border-right: 0; }
+  .kpi-metrics .kpi-card:nth-child(n+5) { border-bottom: 0; }
+}
+@media (max-width: 700px) {
+  .tabs { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab { white-space: nowrap; flex: none; }
+  .search-field { flex: 1 1 100%; max-width: none; }
+  .control-row label, .control-label { flex: 1 1 100%; }
+}
+@media (max-width: 560px) {
+  .kpi-grid.kpi-metrics { grid-template-columns: 1fr; }
+  .kpi-metrics .kpi-card, .kpi-metrics .kpi-card:nth-child(2n) { border-right: 0; border-bottom: 1px solid var(--border); }
+  .kpi-metrics .kpi-card:last-child { border-bottom: 0; }
+  .kpi-metrics .kpi-card:nth-child(n+5) { border-bottom: 1px solid var(--border); }
+  .kpi-metrics .kpi-card:last-child { border-bottom: 0; }
+}
+"""
+
+REPORT_CSS = "\n".join([CSS_TOKENS, CSS_LAYOUT, CSS_COMPONENTS, CSS_TABLES_CHARTS, CSS_RESPONSIVE, CSS_TERMINAL])
 
 
 # ## 5.13 Report JavaScript (Router, Interactive Scanner & Historical Analysis)
@@ -4233,7 +4328,6 @@ JS_HISTORY = r"""
     if (!r) { setHtml("historyKpis", ""); return; }
     var p = currentHistoryPeriod;
     var items = [
-      ["Broker", "Broker " + esc(d.broker)],
       [p + " Buy Value", fmtMoney(r["Buy Value"])],
       [p + " Sell Value", fmtMoney(r["Sell Value"])],
       [p + " Net Value", netBadge(r["Net Value"], false)],
@@ -4244,7 +4338,6 @@ JS_HISTORY = r"""
     if (isNum(d.accumulation_score)) {
       items.push(["Accumulation Score", fmtScore(d.accumulation_score) + " / 100"]);
       items.push(["Persistence Count", esc(d.persistence_count) + "/" + (window.PERIOD_COUNT || PERIODS.length)]);
-      items.push(["Activity Type", activityBadge(d.activity_type)]);
     }
     renderMiniKpis("historyKpis", items);
   }
@@ -4295,6 +4388,7 @@ JS_HISTORY = r"""
   function renderHistory(brokerId) {
     var d = window.HISTORY_DATA[String(brokerId)];
     if (!d) return;
+    renderEntity("historySelected", "Broker " + d.broker, isNum(d.accumulation_score) ? activityBadge(d.activity_type) : "");
     renderHistoryKpis(d);
     renderHistoryChart(d);
     renderHistoryByPeriod(d);
@@ -4312,12 +4406,18 @@ JS_HISTORY = r"""
     return null;
   }
 
-  function showHint(id, text) { var h = byId(id); if (h) { h.hidden = false; h.textContent = text; } }
+  function showHint(id, text, idle) {
+    var h = byId(id);
+    if (h) { h.hidden = false; h.textContent = text; h.setAttribute("data-state", idle ? "idle" : "alert"); }
+  }
   function hideHint(id) { var h = byId(id); if (h) h.hidden = true; }
 
   function showHistoryHint(query) {
     var example = historyBrokers.length ? (" Try Broker " + historyBrokers[0] + ".") : "";
-    showHint("historySelectHint", "No broker found for \u201c" + query + "\u201d." + example);
+    var empty = !String(query || "").trim();
+    showHint("historySelectHint",
+             empty ? "Select a broker to view its rolling-period activity." : "No broker found for \u201c" + query + "\u201d." + example, empty);
+    clearEntity("historySelected");
     clearIds(["historyKpis", "historyChart", "historyByPeriod", "historyTopPurchased", "historyTopSold",
               "historyPersistBuy", "historyPersistSell", "historyAccumulationScore"]);
   }
@@ -4346,6 +4446,8 @@ JS_HISTORY = r"""
   function renderScriptHistory(symbol) {
     var d = window.SCRIPT_HISTORY_DATA[symbol];
     if (!d) return;
+    var sc = window.SCANNER_DATA && window.SCANNER_DATA[symbol];
+    renderEntity("historyScriptSelected", symbol, entityTag(sc && sc.overview && sc.overview.sector));
     renderScriptHistoryByPeriod(d);
     renderScriptHistoryPeriodTables(d, currentHistoryPeriod);
     var link = byId("historyScannerLink");
@@ -4363,7 +4465,10 @@ JS_HISTORY = r"""
 
   function showHistoryScriptHint(query) {
     var example = historyScripts.length ? (" Try " + historyScripts[0] + ".") : "";
-    showHint("historyScriptSelectHint", "No script found for \u201c" + query + "\u201d." + example);
+    var empty = !String(query || "").trim();
+    showHint("historyScriptSelectHint",
+             empty ? "Select a script to view its rolling-period broker activity." : "No script found for \u201c" + query + "\u201d." + example, empty);
+    clearEntity("historyScriptSelected");
     clearIds(["historyScriptByPeriod", "historyScriptTopBuyers", "historyScriptTopSellers"]);
   }
   function hideHistoryScriptHint() { hideHint("historyScriptSelectHint"); }
@@ -4548,9 +4653,8 @@ JS_SCANNER = r"""
     var d = window.SCANNER_DATA[symbol];
     if (!d) return;
     var ov = d.overview || {};
+    renderEntity("scannerSelected", symbol, entityTag(ov.sector));
     renderMiniKpis("scannerOverview", [
-      ["Symbol", esc(symbol)],
-      ["Sector", esc(ov.sector)],
       ["Total Transactions", fmtInt(ov.total_transactions)],
       ["Total Quantity", fmtInt(ov.total_quantity)],
       ["Total Traded Value", fmtMoney(ov.total_traded_value)],
@@ -4616,7 +4720,10 @@ JS_SCANNER = r"""
       renderScanner(sym);
     } else {
       var example = scannerSymbols.length ? (" Try " + scannerSymbols[0] + ".") : "";
-      showHint("scannerSelectHint", "No stock found for \u201c" + input.value + "\u201d on the latest trading date." + example);
+      var emptyQ = !String(input.value || "").trim();
+      showHint("scannerSelectHint",
+               emptyQ ? "Select a stock symbol to view its broker activity." : "No stock found for \u201c" + input.value + "\u201d on the latest trading date." + example, emptyQ);
+      clearEntity("scannerSelected");
       if (body) body.hidden = true;
     }
   }
@@ -4639,6 +4746,133 @@ JS_SCANNER = r"""
     scannerReady = true;
     input.value = pendingScannerSymbol || scannerDefaultSymbol();
     refreshScanner();
+  }
+"""
+
+JS_COMBO = r"""
+  // ---------------------------------------------------------------------------------------------
+  // Selected-entity bar + terminal-style suggestion dropdown for the broker / stock selectors.
+  // Progressive enhancement: the <datalist> stays the data source; choosing a suggestion writes the
+  // value to the input and fires the same input/change events the existing selector logic listens to.
+  // ---------------------------------------------------------------------------------------------
+  function entityTag(text) { return text ? '<span class="eb-tag">' + esc(text) + "</span>" : ""; }
+  function renderEntity(elId, name, tagHtml) {
+    var el = byId(elId);
+    if (!el) return;
+    el.hidden = false;
+    el.innerHTML = '<span class="eb-name">' + esc(name) + "</span>" + (tagHtml || "");
+  }
+  function clearEntity(elId) { var el = byId(elId); if (el) { el.hidden = true; el.innerHTML = ""; } }
+
+  function comboMeta(inputId, value) {
+    try {
+      if (inputId === "scannerSelect" || inputId === "historyScriptSelect") {
+        var s = window.SCANNER_DATA && window.SCANNER_DATA[value];
+        return s && s.overview && s.overview.sector ? s.overview.sector : "";
+      }
+      if (inputId === "historySelect") {
+        var h = window.HISTORY_DATA && window.HISTORY_DATA[String(value).replace(/[^0-9]/g, "")];
+        return h && h.activity_type ? h.activity_type : "";
+      }
+    } catch (e) {}
+    return "";
+  }
+
+  function enhanceCombo(input) {
+    var listId = input.getAttribute("list");
+    var source = listId ? byId(listId) : null;
+    if (!source || input.getAttribute("data-combo")) return;
+    input.setAttribute("data-combo", "1");
+    input.removeAttribute("list");                       // hide the native dropdown; the datalist remains the data source
+    var wrap = document.createElement("div");
+    wrap.className = "search-field";
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+    wrap.insertAdjacentHTML("afterbegin", '<svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>');
+    var clear = document.createElement("button");
+    clear.type = "button"; clear.className = "sf-clear"; clear.setAttribute("aria-label", "Clear selection"); clear.innerHTML = "&times;";
+    var list = document.createElement("div");
+    list.className = "combo-list"; list.id = input.id + "Combo"; list.setAttribute("role", "listbox"); list.hidden = true;
+    wrap.appendChild(clear); wrap.appendChild(list);
+    input.setAttribute("role", "combobox"); input.setAttribute("aria-autocomplete", "list");
+    input.setAttribute("aria-expanded", "false"); input.setAttribute("aria-controls", list.id);
+
+    var shown = [], active = -1, typed = false;
+
+    function values() { return Array.prototype.map.call(source.options, function (o) { return o.value; }); }
+    function fire() {
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    function close() {
+      list.hidden = true; active = -1;
+      input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-activedescendant");
+    }
+    function setActive(i) {
+      var nodes = list.querySelectorAll(".combo-item");
+      if (!nodes.length) { active = -1; return; }
+      active = (i + nodes.length) % nodes.length;
+      for (var k = 0; k < nodes.length; k++) nodes[k].classList.toggle("active", k === active);
+      input.setAttribute("aria-activedescendant", nodes[active].id);
+      if (nodes[active].scrollIntoView) nodes[active].scrollIntoView({ block: "nearest" });
+    }
+    function rank(v, q) { var l = v.toLowerCase(); return l === q ? 0 : (l.indexOf(q) === 0 ? 1 : 2); }
+    function render() {
+      var q = typed ? input.value.trim().toLowerCase() : "";
+      var all = values();
+      var hits = q ? all.filter(function (v) { return v.toLowerCase().indexOf(q) !== -1; }) : all;
+      if (q) hits = hits.map(function (v, i) { return [v, i]; })
+                        .sort(function (a, b) { return (rank(a[0], q) - rank(b[0], q)) || (a[1] - b[1]); })
+                        .map(function (p) { return p[0]; });
+      shown = hits.slice(0, 50);
+      var html;
+      if (!shown.length) {
+        html = '<div class="combo-empty">No matches for \u201c' + esc(input.value.trim()) + '\u201d. Check the entry or clear the field.</div>';
+      } else {
+        html = shown.map(function (v, i) {
+          var meta = comboMeta(input.id, v), at = q ? v.toLowerCase().indexOf(q) : -1;
+          var label = at >= 0 ? esc(v.slice(0, at)) + "<mark>" + esc(v.slice(at, at + q.length)) + "</mark>" + esc(v.slice(at + q.length)) : esc(v);
+          return '<div class="combo-item" role="option" id="' + list.id + "-" + i + '" data-value="' + esc(v) + '">' +
+                 '<span class="ci-main">' + label + "</span>" + (meta ? '<span class="ci-meta">' + esc(meta) + "</span>" : "") + "</div>";
+        }).join("");
+        if (hits.length > shown.length) {
+          html += '<div class="combo-foot">Showing ' + shown.length + " of " + hits.length + " &mdash; keep typing to narrow the list</div>";
+        }
+      }
+      list.innerHTML = html;
+      list.hidden = false;
+      input.setAttribute("aria-expanded", "true");
+      var cur = typed ? -1 : shown.indexOf(input.value.trim());
+      setActive(shown.length ? (cur >= 0 ? cur : 0) : -1);
+    }
+    function pick(v) { input.value = v; typed = false; close(); fire(); }
+
+    input.addEventListener("focus", function () { typed = false; render(); });
+    input.addEventListener("click", function () { if (list.hidden) { typed = false; render(); } });
+    input.addEventListener("input", function (e) { if (e.isTrusted) { typed = true; render(); } });
+    input.addEventListener("blur", close);
+    input.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowDown") { e.preventDefault(); if (list.hidden) { typed = false; render(); } else setActive(active + 1); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); if (!list.hidden) setActive(active - 1); }
+      else if (e.key === "Enter") { if (!list.hidden && active >= 0 && shown[active] !== undefined) { e.preventDefault(); pick(shown[active]); } }
+      else if (e.key === "Escape" || e.key === "Tab") { close(); }
+    });
+    list.addEventListener("mousedown", function (e) {
+      e.preventDefault();                                // keep focus in the input
+      var n = e.target.closest ? e.target.closest(".combo-item") : null;
+      if (n) pick(n.getAttribute("data-value"));
+    });
+    clear.addEventListener("mousedown", function (e) {
+      e.preventDefault();
+      input.value = ""; fire(); typed = false; input.focus(); render();
+    });
+  }
+
+  function initComboboxes() {
+    ["scannerSelect", "historySelect", "historyScriptSelect"].forEach(function (id) {
+      var el = byId(id);
+      if (el) enhanceCombo(el);
+    });
   }
 """
 
@@ -4784,6 +5018,7 @@ JS_BOOT = r"""
     initSortableTables();
     initRowFilters();
     initSearchSuggestions();
+    initComboboxes();
     initViewAllButtons();
     initRouter();
     var resizeTimer = null;
@@ -4804,7 +5039,7 @@ JS_BOOT = r"""
 
 REPORT_JS = (
     '(function () {\n  "use strict";\n'
-    + "\n".join([JS_UTILS, JS_CHARTS, JS_TABLES, JS_HISTORY, JS_SCANNER,
+    + "\n".join([JS_UTILS, JS_CHARTS, JS_TABLES, JS_HISTORY, JS_SCANNER, JS_COMBO,
                 JS_ROUTER.replace("__LEGACY_ALIASES__", json.dumps(LEGACY_VIEW_ALIASES)), JS_BOOT])
     + "\n})();\n"
 )
@@ -4953,7 +5188,10 @@ def validate_broker_output(path, latest_date) -> dict:
     checks["stock scanner"] = all(s in text for s in ('id="scannerSelect"', 'id="scannerList"', 'id="scannerBody"'))
     checks["print rules kept"] = "@media print" in text
     checks["no decorative gradients / shadows"] = "gradient(" not in text and "box-shadow: var(--shadow)" not in text
-    checks["shared design tokens present"] = all(s in text for s in ("--fs-base: 15px", "--bg: #0a1220", "--accent: #2dd4bf"))
+    checks["shared design tokens present"] = all(s in text for s in ("--fs-base: 15px", "--bg: #0a0f1e", "--accent: #3b82f6", '"Inter"', "--sb-w: 272px"))
+    checks["terminal selectors (combobox + entity bars)"] = all(
+        s in text for s in ("initComboboxes", "enhanceCombo", 'id="scannerSelected"', 'id="historySelected"', 'id="historyScriptSelected"'))
+    checks["empty / loading states"] = all(s in text for s in ('class="skeleton"', "Select a stock symbol", "Select a broker"))
     checks["no duplicate view title in header"] = 'id="currentViewTitle"' not in text and 'id="pageTitle"' in text
     checks["overview KPI + leaderboard present"] = all(
         s in text for s in ("Latest Trading Date", "Total Transactions", "Total Traded Value", "Active Brokers",

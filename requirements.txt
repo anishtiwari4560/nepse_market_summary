@@ -17,3 +17,4 @@ snowflake-connector-python[pandas]
 pypdf
 networkx
 scipy
+sqlalchemy
